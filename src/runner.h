@@ -1,0 +1,44 @@
+#pragma once
+#include <QObject>
+#include <QProcess>
+#include <QTimer>
+
+struct ToolConfig {
+    QString python = QString::fromUtf8(AM_DEFAULT_PYTHON);
+    QString compiler = QString::fromUtf8(AM_DEFAULT_CXX);
+    int compileTimeout = 30000;
+    int runTimeout = 10000;
+};
+
+class Runner : public QObject {
+    Q_OBJECT
+public:
+    explicit Runner(const QString& projectRoot, QObject* parent = nullptr);
+    ~Runner() override;
+    bool busy() const { return phase_ != Idle; }
+    QString sourcePath() const { return sourcePath_; }
+    QString tracePath() const { return tracePath_; }
+    void run(const QString& language, const QString& source, const QByteArray& input,
+             const ToolConfig& tools);
+    void cancel();
+signals:
+    void output(const QString& text, bool diagnostic);
+    void status(const QString& text);
+    void finished(const QString& tracePath, bool success, const QString& message);
+private:
+    enum Phase { Idle, Compiling, Executing } phase_ = Idle;
+    QString root_, runDir_, sourcePath_, tracePath_, sdkDir_, language_;
+    QByteArray input_;
+    ToolConfig tools_;
+    QProcess process_;
+    QTimer deadline_, monitor_;
+    qint64 outputBytes_ = 0;
+    void* job_ = nullptr;
+    QString failure_;
+    void launchExecution();
+    void launch(const QString& executable, const QStringList& args, int timeout);
+    void drain();
+    void stop(const QString& reason);
+    void complete(bool success, const QString& message);
+    void killTree();
+};

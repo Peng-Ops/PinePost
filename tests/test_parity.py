@@ -1,5 +1,6 @@
 """Compile and run every paired example; compare the full semantic traces."""
 import json
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import subprocess
@@ -12,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     compiler = Path(sys.argv[1])
     (ROOT / ".runs").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / ".runs") as directory:
+    # Retain native binaries in the ignored run directory, like the desktop runner.
+    # Windows virus scanners may briefly lock a just-executed .exe after exit.
+    with nullcontext(tempfile.mkdtemp(dir=ROOT / ".runs")) as directory:
         folder = Path(directory)
         environment = dict(os.environ, PYTHONPATH=str(ROOT / "sdk/python"), PYTHONUTF8="1",
                            PYTHONDONTWRITEBYTECODE="1", AM_MAX_EVENTS="20000")

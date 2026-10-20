@@ -22,6 +22,8 @@ Check-Exit
 Check-Exit
 & "$QtRoot\bin\windeployqt.exe" --release --compiler-runtime --no-translations build\bin\AlgoMotion.exe
 Check-Exit
+Copy-Item -LiteralPath "$QtRoot\plugins\platforms\qoffscreen.dll" -Destination 'build\bin\platforms\qoffscreen.dll' -Force
+Copy-Item -LiteralPath "$QtRoot\bin\Qt6Test.dll" -Destination 'build\bin\Qt6Test.dll' -Force
 if (!$SkipTests) {
     & $cmake -E chdir build 'C:\Qt\Tools\CMake_64\bin\ctest.exe' --output-on-failure
     Check-Exit
