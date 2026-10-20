@@ -160,14 +160,15 @@ void Canvas::render(qreal progress) {
         QPointF start = previous_.nodes.contains(it.key()) ? previous_.nodes[it.key()].position : end - QPointF(0, 36);
         positions[it.key()] = start * (1 - progress) + end * progress;
     }
+    QSet<QString> edgeKeys;
+    for (const auto& edge : current_.edges) edgeKeys.insert(edge.from + "\n" + edge.to);
     auto drawEdge = [&](const Edge& edge, bool removed) {
         auto point = [&](const QString& key) { return positions.contains(key) ? positions[key] : previous_.nodes.value(key).position; };
         QPointF a = point(edge.from), b = point(edge.to);
         QLineF line(a, b); if (line.length() < 1) return;
         QPointF direction = (b - a) / line.length(); a += direction * 29; b -= direction * 29;
         QPainterPath path(a);
-        bool reverse = false;
-        for (const auto& other : current_.edges) if (other.from == edge.to && other.to == edge.from) reverse = true;
+        bool reverse = edgeKeys.contains(edge.to + "\n" + edge.from);
         if (reverse) path.quadTo((a + b) / 2 + QPointF(-direction.y(), direction.x()) * 30, b);
         else path.lineTo(b);
         QColor color = removed ? QColor("#d48585") : QColor("#7f9ca6");
@@ -185,8 +186,7 @@ void Canvas::render(qreal progress) {
     };
     for (const auto& edge : current_.edges) drawEdge(edge, false);
     if (progress < 1) for (const auto& edge : previous_.edges) {
-        bool exists = false;
-        for (const auto& e : current_.edges) if (e.from == edge.from && e.to == edge.to) exists = true;
+        bool exists = edgeKeys.contains(edge.from + "\n" + edge.to);
         if (!exists) drawEdge(edge, true);
     }
     for (auto it = current_.nodes.begin(); it != current_.nodes.end(); ++it) {
@@ -215,12 +215,12 @@ void Canvas::wheelEvent(QWheelEvent* event) {
     if (target > .08 && target < 4) scale(factor, factor);
     event->accept();
 }
-void Canvas::saveImage(const QString& file) {
+bool Canvas::saveImage(const QString& file) {
     animation_.stop(); render(1);
     auto bounds = scene_.sceneRect();
     qreal factor = qMin<qreal>(1.5, 4000.0 / qMax(bounds.width(), bounds.height()));
     QImage image((bounds.size() * factor).toSize(), QImage::Format_ARGB32_Premultiplied);
     image.fill(QColor("#f2f6f8")); QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
     scene_.render(&painter, QRectF(QPointF(0, 0), image.size()), bounds);
-    painter.end(); image.save(file);
+    painter.end(); return image.save(file);
 }

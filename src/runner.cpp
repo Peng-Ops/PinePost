@@ -61,6 +61,7 @@ Runner::~Runner() {
 void Runner::run(const QString& language, const QString& source, const QByteArray& input, const ToolConfig& tools) {
     if (busy()) return;
     tools_ = tools; language_ = language; input_ = input; outputBytes_ = 0; failure_.clear();
+    stdoutDecoder_.resetState(); stderrDecoder_.resetState();
     runDir_ = root_ + "/.runs/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (!QDir().mkpath(runDir_)) { emit finished({}, false, "无法创建项目内运行目录"); return; }
     sdkDir_ = QCoreApplication::applicationDirPath() + "/sdk";
@@ -83,6 +84,8 @@ void Runner::launch(const QString& executable, const QStringList& args, int time
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert("AM_TRACE_PATH", tracePath_);
     environment.insert("AM_MAX_EVENTS", "20000");
+    environment.insert("TEMP", QDir::toNativeSeparators(runDir_));
+    environment.insert("TMP", QDir::toNativeSeparators(runDir_));
     environment.insert("PYTHONUTF8", "1");
     environment.insert("PYTHONIOENCODING", "utf-8");
     environment.insert("PYTHONDONTWRITEBYTECODE", "1");
@@ -108,7 +111,7 @@ void Runner::drain() {
         if (!bytes.isEmpty()) {
             auto accepted = bytes.left(left);
             outputBytes_ += accepted.size();
-            if (!accepted.isEmpty()) emit output(QString::fromUtf8(accepted), diagnostic);
+            if (!accepted.isEmpty()) emit output(diagnostic ? stderrDecoder_(accepted) : stdoutDecoder_(accepted), diagnostic);
             if (bytes.size() > left) stop("文本输出超过 1 MiB 上限");
         }
     }

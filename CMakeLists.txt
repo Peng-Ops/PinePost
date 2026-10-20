@@ -23,16 +23,17 @@ add_library(algomotion_ui
 target_link_libraries(algomotion_ui PUBLIC algomotion_core)
 qt_add_executable(AlgoMotion WIN32 src/main.cpp)
 target_link_libraries(AlgoMotion PRIVATE algomotion_ui)
-add_custom_command(TARGET AlgoMotion POST_BUILD
+add_custom_target(runtime_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/sdk" "$<TARGET_FILE_DIR:AlgoMotion>/sdk"
+        "${CMAKE_SOURCE_DIR}/sdk" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/sdk"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/examples" "$<TARGET_FILE_DIR:AlgoMotion>/examples")
+        "${CMAKE_SOURCE_DIR}/examples" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/examples")
+add_dependencies(AlgoMotion runtime_assets)
 
 enable_testing()
 add_executable(core_tests tests/test_core.cpp)
 target_link_libraries(core_tests PRIVATE algomotion_core Qt6::Test)
-add_test(NAME core COMMAND core_tests)
+add_test(NAME core COMMAND core_tests -o "${CMAKE_BINARY_DIR}/core-results.txt,txt")
 set_tests_properties(core PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME python_sdk COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_SOURCE_DIR}/tests/test_sdk.py")
@@ -45,6 +46,11 @@ set_tests_properties(gui_smoke PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
 add_executable(gui_tests tests/test_gui.cpp)
 target_link_libraries(gui_tests PRIVATE algomotion_ui Qt6::Test)
-add_test(NAME gui_interaction COMMAND gui_tests)
+add_test(NAME gui_interaction COMMAND gui_tests -o "${CMAKE_BINARY_DIR}/gui-results.txt,txt")
 set_tests_properties(gui_interaction PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+add_executable(cpp_sdk_tests tests/test_cpp_sdk.cpp)
+set_target_properties(cpp_sdk_tests PROPERTIES AUTOMOC OFF)
+target_include_directories(cpp_sdk_tests PRIVATE sdk/cpp)
+add_test(NAME cpp_sdk COMMAND cpp_sdk_tests)
+set_tests_properties(cpp_sdk PROPERTIES ENVIRONMENT "AM_TRACE_PATH=${CMAKE_BINARY_DIR}/cpp-sdk-events.jsonl")

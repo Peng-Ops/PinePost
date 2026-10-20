@@ -26,8 +26,13 @@ bool ReplayModel::load(const QString& path, QString* error) {
     QFile file(path);
     if (!file.exists()) { clear(); return true; }
     if (!file.open(QIODevice::ReadOnly)) { clear(); if (error) *error = file.errorString(); return false; }
-    if (file.size() > 32 * 1024 * 1024) { clear(); if (error) *error = "事件文件超过 32 MiB 上限"; return false; }
-    return loadBytes(file.readAll(), error);
+    const bool oversized = file.size() > 32 * 1024 * 1024;
+    const bool valid = loadBytes(file.read(32 * 1024 * 1024), error);
+    if (oversized) {
+        if (error) *error = "事件文件超过 32 MiB 上限；仅保留上限内的完整事件。";
+        return false;
+    }
+    return valid;
 }
 
 bool ReplayModel::loadBytes(const QByteArray& data, QString* error) {
@@ -72,13 +77,15 @@ bool ReplayModel::loadBytes(const QByteArray& data, QString* error) {
             if (edges.size() > 16384) return fail("边数量超过上限");
             QMap<QString, QStringList> adjacency;
             QSet<QString> children;
+            QSet<QString> occupiedSlots;
             for (auto value : edges) {
                 auto edge = value.toObject();
                 auto from = edge.value("from").toString(), to = edge.value("to").toString();
                 if (!ids.contains(from) || !ids.contains(to)) return fail("边指向不存在的节点");
                 if (type == "tree") {
                     auto side = edge.value("slot").toString();
-                    if (children.contains(to) || (side != "left" && side != "right")) return fail("非法二叉树连接");
+                    if (children.contains(to) || occupiedSlots.contains(from + ":" + side) || (side != "left" && side != "right")) return fail("非法二叉树连接");
+                    occupiedSlots.insert(from + ":" + side);
                     children.insert(to); adjacency[from].append(to);
                 }
             }

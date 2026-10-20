@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
+#include <QStringDecoder>
 
 struct ToolConfig {
     QString python = QString::fromUtf8(AM_DEFAULT_PYTHON);
@@ -35,6 +36,7 @@ private:
     qint64 outputBytes_ = 0;
     void* job_ = nullptr;
     QString failure_;
+    QStringDecoder stdoutDecoder_{QStringDecoder::Utf8}, stderrDecoder_{QStringDecoder::Utf8};
     void launchExecution();
     void launch(const QString& executable, const QStringList& args, int timeout);
     void drain();

@@ -86,9 +86,10 @@ Window::Window(QWidget* parent) : QMainWindow(parent) {
     auto* save = fileMenu->addAction("保存代码…"); save->setShortcut(QKeySequence::Save); connect(save, &QAction::triggered, this, [this] { saveCode(); });
     auto* image = fileMenu->addAction("保存结构图 PNG…"); connect(image, &QAction::triggered, this, &Window::captureScreenshot);
     auto* trace = fileMenu->addAction("保存事件 JSONL…"); connect(trace, &QAction::triggered, this, [this] {
-        if (runner_->busy() || !QFileInfo::exists(runner_->tracePath())) return;
+        if (runner_->busy() || !replay_.count() || !QFileInfo::exists(runner_->tracePath())) return;
         auto path = QFileDialog::getSaveFileName(this, "保存事件", root_ + "/events.jsonl", "JSONL (*.jsonl)");
         if (!path.isEmpty()) {
+            if (QFileInfo(path).absoluteFilePath() == QFileInfo(runner_->tracePath()).absoluteFilePath()) return;
             QFile source(runner_->tracePath());
             QFile target(path);
             if (!source.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly) || target.write(source.readAll()) < 0)
@@ -267,7 +268,7 @@ void Window::configureTools() {
 }
 void Window::captureScreenshot() {
     auto path = QFileDialog::getSaveFileName(this, "保存当前结构图", root_ + "/structure.png", "PNG (*.png)");
-    if (!path.isEmpty()) canvas_->saveImage(path);
+    if (!path.isEmpty() && !canvas_->saveImage(path)) QMessageBox::warning(this, "保存失败", "无法写入 PNG 文件");
 }
 void Window::closeEvent(QCloseEvent* event) {
     if (runner_->busy()) { runner_->cancel(); event->ignore(); return; }

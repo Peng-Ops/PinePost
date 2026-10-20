@@ -18,7 +18,7 @@ def main():
     with nullcontext(tempfile.mkdtemp(dir=ROOT / ".runs")) as directory:
         folder = Path(directory)
         environment = dict(os.environ, PYTHONPATH=str(ROOT / "sdk/python"), PYTHONUTF8="1",
-                           PYTHONDONTWRITEBYTECODE="1", AM_MAX_EVENTS="20000")
+                           PYTHONDONTWRITEBYTECODE="1", AM_MAX_EVENTS="20000", TEMP=str(folder), TMP=str(folder))
         environment["PATH"] = str(compiler.parent) + os.pathsep + environment.get("PATH", "")
         for source in sorted((ROOT / "examples").glob("*.py")):
             binary = folder / (source.stem + ".exe")

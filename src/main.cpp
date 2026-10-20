@@ -1,10 +1,18 @@
 #include "window.h"
 #include <QApplication>
 #include <QFile>
+#include <QFontDatabase>
 #include <QTimer>
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    // The offscreen Qt plugin does not enumerate Windows system fonts itself.
+    // Register local fonts for genuine, readable headless QA without bundling them.
+    if (QGuiApplication::platformName() == "offscreen") {
+        const auto fonts = qEnvironmentVariable("WINDIR", "C:/Windows") + "/Fonts/";
+        for (const auto& name : {"msyh.ttc", "msyhbd.ttc", "consola.ttf", "consolab.ttf"})
+            QFontDatabase::addApplicationFont(fonts + name);
+    }
     app.setApplicationName("AlgoMotion"); app.setOrganizationName("AlgoMotion");
     app.setStyle("Fusion"); app.setFont(QFont("Microsoft YaHei UI", 10));
     app.setStyleSheet(R"(

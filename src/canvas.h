@@ -9,7 +9,7 @@ public:
     explicit Canvas(QWidget* parent = nullptr);
     void showWorld(const World& world, bool animate = true, int duration = 280);
     void fitContent();
-    void saveImage(const QString& file);
+    bool saveImage(const QString& file);
 protected:
     void wheelEvent(QWheelEvent* event) override;
 private:

@@ -2,6 +2,8 @@
 #include "editor.h"
 #include "canvas.h"
 #include <QComboBox>
+#include <QFontDatabase>
+#include <QRawFont>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
@@ -11,6 +13,13 @@
 class GuiTests : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase() {
+        const auto fonts = qEnvironmentVariable("WINDIR", "C:/Windows") + "/Fonts/";
+        for (const auto& name : {"msyh.ttc", "msyhbd.ttc", "consola.ttf", "consolab.ttf"})
+            QFontDatabase::addApplicationFont(fonts + name);
+        auto font = QRawFont::fromFont(QFont("Microsoft YaHei UI", 10));
+        QVERIFY(font.isValid()); QVERIFY(font.supportsCharacter(uint(0x4e2d)));
+    }
     void runSeekPlayAndInvalidate() {
         Window window; window.show();
         auto* runner = window.findChild<Runner*>();
