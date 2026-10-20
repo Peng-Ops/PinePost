@@ -1,7 +1,171 @@
 # AlgoMotion
 
-本地 Python / C++ 数据结构代码执行与动画工具。使用 C++17、Qt 6 Widgets 和 CMake。
+把 Python / C++ 中的数据结构操作变成可以前进、倒退和跳转的动画。C++17 + Qt 6 Widgets 桌面程序，真实调用本地 Python 和 C++ 编译器，不需要网站或服务器。
 
-项目正在按阶段实现，最终运行方式、验证结果和限制将在验证后补齐。
+## 背景与目标
 
-教师作业要求保留于 `assignmentP.md`，该文件由课程教师编写，不属于本项目原创成果。
+面向学过基础编程、正在学习数据结构的同学。只看代码和最终输出时，数组搬移、链表重接、队列回绕和树图连接常常不容易追踪。AlgoMotion 用配套容器记录语义事件，把代码位置、结构状态和显式变量观察放在一起查看。
+
+首版是代码驱动的结构实验台，不是通用调试器。需要使用 `algomotion` 容器；不会自动识别任意 `std::vector`、Python `list` 或自定义节点。
+
+## 已完成功能
+
+- 顺序表、真实单链表、栈、循环队列、二叉树、无权简单有向／无向图。
+- Python / C++ 真实执行，6 组对应示例，支持文件打开、保存和预填标准输入。
+- 独立显示标准输出与编译／运行诊断；可取消、限时、限制输出和事件数量。
+- 元素移动、节点链接、访问记录、标记变量、执行代码行高亮。
+- 播放／暂停、前后单步、进度跳转、调速、缩放、平移、结构图 PNG 和事件 JSONL 导出。
+- 修改代码后清空旧回放，避免把旧结果与新代码混淆。
+
+## 构建与启动
+
+验证环境：Windows 64 位，Qt 6.11.0 MinGW 版、配套 GCC 13.1.0、CMake 3.21+、Ninja、Python 3.9.18。不要混用其他 MinGW 的 Qt 二进制库。
+
+从项目根目录打开 PowerShell：
+
+```powershell
+.\build.ps1
+.\build\bin\AlgoMotion.exe
+```
+
+脚本完成配置、编译、Qt 运行库部署及测试。默认工具位置：
+
+```text
+C:\Qt\6.11.0\mingw_64
+C:\Qt\Tools\mingw1310_64
+C:\Qt\Tools\CMake_64\bin\cmake.exe
+C:\Qt\Tools\Ninja\ninja.exe
+```
+
+Qt 和编译器可以覆盖：
+
+```powershell
+.\build.ps1 -QtRoot 'C:\Qt\6.11.0\mingw_64' -CompilerRoot 'C:\Qt\Tools\mingw1310_64'
+```
+
+用全新目录验证构建：`.\build.ps1 -BuildDirectory build-clean`。构建目录必须位于项目内。
+
+CMake/Ninja 路径在构建脚本开头修改。Python 使用当前 PowerShell 的 `python`。程序内“工具设置”可更改执行工具和限时，保存于忽略的 `local.settings.json`。不需要安装 Python 第三方包。
+
+Qt DLL、平台插件、`sdk` 和 `examples` 会放到 `build/bin`。启动 GUI 不需要 Qt Creator；运行代码仍需要 Python／C++ 编译器。不要只复制一个 EXE 而遗漏旁边依赖。直接修改 SDK 后应重新构建，以更新程序旁的副本。
+
+## 最小使用示例
+
+选择 Python，输入：
+
+```python
+import algomotion as am
+
+queue = am.Queue("Buffer", 3)
+queue.enqueue(10)
+queue.enqueue(20)
+current = queue.dequeue()
+am.watch("current", current)
+queue.enqueue(30)
+queue.enqueue(40)
+print(current)
+```
+
+运行后输出 `10`。队列 head 和 tail 都为 1，但 size 为 3，表示已满。逐步回放可以看到下标回绕，`current` 在变量面板显示为 10。
+
+C++ 对应写法：
+
+```cpp
+#include "algomotion.hpp"
+#include <iostream>
+int main() {
+    am::Queue queue = AM_STEP(am::Queue("Buffer", 3));
+    AM_STEP(queue.enqueue(10));
+    AM_STEP(queue.enqueue(20));
+    int current = AM_STEP(queue.dequeue());
+    AM_WATCH(current);
+    AM_STEP(queue.enqueue(30));
+    AM_STEP(queue.enqueue(40));
+    std::cout << current << '\n';
+}
+```
+
+`AM_STEP` 捕获代码位置，表达式只执行一次，并保留返回值。C++ 容器不可复制；用 C++17 的上述初始化形式。Python 自动取得调用行。未包裹 `AM_STEP` 的 C++ 操作仍可记录结构，但没有准确的触发代码行。变量必须显式 `watch`，不自动捕获所有局部变量。
+
+标准输出和诊断显示整次真实执行的结果，不会随动画倒退；结构、变量和代码高亮随事件回放。
+
+全部方法和异常条件见 [SDK 接口](docs/sdk.md)。底部“标准输入”在运行前填写，启动时一次性送入并关闭输入流。
+
+## 运行截图
+
+截图由桌面程序真实执行示例后，通过 Qt 无界面绘制导出；不是设计稿或人工编造的结果。
+
+![顺序表与链表](docs/screenshots/linear.png)
+
+![二叉树](docs/screenshots/tree.png)
+
+![图](docs/screenshots/graph.png)
+
+## 课程知识与核心设计
+
+算法 SDK 不依赖 Qt，GUI 不执行结构算法；Python / C++ 将结构操作写成统一 JSONL，桌面端验证后重建状态，再生成动画。结构 ID 和节点 ID 分开维护，相同数值的节点不会合并。节点 ID 是逻辑身份，不是实际内存地址。
+
+| 课程知识 | 本项目的实现与取舍 |
+| --- | --- |
+| 顺序存储 | 顺序表使用连续容器，按索引插删需要移动后续元素；显示按倍增策略计算的教学容量 |
+| 链式存储 | 单链表使用真实 next 链接；按索引定位 O(n)，定位后的重接 O(1)，记录中展示重接结果 |
+| 栈 | 仅公开 push/pop/top，LIFO；利用顺序容器实现 |
+| 循环队列 | 固定槽数组、head 和 size；tail = (head + size) % capacity，size 区分空／满 |
+| 二叉树 | 边带 left/right 标签；检查孩子唯一父节点、槽占用和环；断开不等于删除子树 |
+| 图 | 记录节点和边，维护删除节点时的关联边；有向边与无向边的重复判定不同 |
+| 状态重建 | 每个操作记录被影响结构的完整快照；每 64 个事件建立世界状态检查点，跳转最多重放 63 个后续事件 |
+
+**复杂度口径：** 单次底层操作和记录动画的开销分开计算。顺序表读取 O(1)、插删 O(n)；链表按索引操作 O(n)；栈 push 摊还 O(1)、pop/top O(1)；固定循环队列入出队 O(1)。图使用节点／边集合或列表，检查边通常 O(E)，节点查找在 C++ 中 O(V)。树的环检查和删除子树采用易读的边扫描实现，最坏 O(VE)，适合首版的小规模演示。
+
+为可靠倒退，每次记录都序列化完整的被影响结构，额外时间和数据量为 O(V+E)，不把这个开销算作数据结构本身的理论复杂度。顺序表的 `capacity` 是统一的教学槽位模型，不声称等于 Python 解释器或标准库分配器实际预留的内存。
+
+设计细节及协议见 [架构说明](docs/architecture.md)。
+
+## 测试与结果
+
+完整验证：
+
+```powershell
+.\build.ps1
+```
+
+单独验证 Python：
+
+```powershell
+python tests/test_sdk.py
+python tests/test_parity.py 'C:\Qt\Tools\mingw1310_64\bin\g++.exe'
+```
+
+测试包括参考列表对照的随机插删、重复数值身份、队列回绕和空满、非法树连接、边清理、真实编译运行、标准输入、错误／超时／取消、输出限额、回放跳转，以及界面操作。双语示例共 118 个事件，逐事件比较协议字段、完整状态与标准输出；代码位置因语言不同单独检查。
+
+实际执行结果见 [验证记录](docs/validation.md)。不将自动测试通过等同于已经证明学习效果：目前没有进行学生使用实验。
+
+## 范围与已知局限
+
+- 首版仅针对 Windows 本地使用，不提供联网服务或不可信代码安全沙箱。限时和终止进程用于控制正常使用中的失控程序，不隔离文件、网络或系统调用。
+- 仅支持单文件、单线程的配套 SDK 使用方式。普通变量、用户自定义对象、函数栈及真实内存分配不会自动显示。
+- 结构元素为有符号 32 位整数；每结构最多 128 个节点，每次最多 16 个结构。树允许多个尚未连接的根；图无权，不支持重边和自环。
+- 默认编译 30 秒、运行 10 秒；最多 20,000 个事件、1 MiB 标准输出与错误输出合计、32 MiB 事件文件。失败时保留此前完整事件。
+- 每次容器操作是一个回放步骤，动画平滑展示该操作前后的变化；不会把所有底层元素复制或 CPU 指令逐条记录。删除动画会淡出节点。
+- 多结构示例通过显式变量观察串联数值的传递，不推断任意变量的因果关系或数据来源。
+- 为保证可读性，大结构需要缩放和平移；极长链或退化树的布局较宽／高。
+- `.runs` 保留源码、事件和本次程序，方便复查，也避免 Windows 扫描器临时占用 EXE 导致清理失败。关闭相关程序后可按需清理，目录不入 Git。
+- 后续可增加邻接索引、更多值类型、更细粒度操作事件、平衡树和真实教学评估。
+
+## 文档、来源与 AI 使用
+
+- [SDK 接口](docs/sdk.md)、[架构与协议](docs/architecture.md)、[验证记录](docs/validation.md)。
+- [GitHub 上传操作](docs/github.md)、[提交报告模板](docs/report-template.md)、[代表性协作记录](docs/ai-collaboration.md)。
+- 教师作业要求保留于 `assignmentP.md`，编写者 Hongfei Yan，不属于本项目原创成果。
+- 参考：[Qt Widgets 文档](https://doc.qt.io/qt-6/qtwidgets-index.html)、[Qt Graphics View](https://doc.qt.io/qt-6/graphicsview.html)、[Python 标准库](https://docs.python.org/3/library/)、[C++ 容器参考](https://en.cppreference.com/w/cpp/container.html)。依赖 Qt、GCC、CMake、Ninja 和 Python；未复制外部项目的业务源码。Qt 运行库由本机工具部署，不提交仓库，发布二进制时需另外核对依赖许可。
+
+```text
+使用工具：OpenAI Codex。
+参与环节：需求讨论、方案取舍、源码、示例、测试、调试和文档。
+用户实际完成：确定桌面程序方向、双语支持、首版结构范围、代码驱动和 GitHub 手动上传方式。
+AI 实际完成：本仓库首版代码、自动验证及上述文档；实际结果见验证记录。
+本人后续需要完成：审查关键实现、独立运行和解释算法、如实补充自己的修改与学习结果。
+代表性记录：docs/ai-collaboration.md。
+```
+
+提交 Canvas 时仍需补充姓名、院系、真实 GitHub 地址、最终提交 SHA，生成报告 PDF 并附对应原文。本仓库不虚构这些信息。
