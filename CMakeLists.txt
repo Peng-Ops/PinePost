@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AlgoMotion VERSION 1.0.0 LANGUAGES CXX)
+project(AlgoMotion VERSION 1.0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -18,6 +18,7 @@ target_compile_definitions(algomotion_core PUBLIC
     AM_DEFAULT_CXX="${CMAKE_CXX_COMPILER}")
 
 add_library(algomotion_ui
+    src/theme.cpp src/theme.h
     src/window.cpp src/window.h
     src/editor.cpp src/editor.h src/canvas.cpp src/canvas.h)
 target_link_libraries(algomotion_ui PUBLIC algomotion_core)

@@ -1,6 +1,8 @@
 #include "window.h"
 #include "editor.h"
 #include "canvas.h"
+#include "theme.h"
+#include <QApplication>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QRawFont>
@@ -9,6 +11,20 @@
 #include <QSlider>
 #include <QTest>
 #include <QTreeWidget>
+#include <QLabel>
+#include <QHeaderView>
+#include <cmath>
+
+namespace {
+double luminance(const QColor& color) {
+    auto linear = [](double value) { return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4); };
+    return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF());
+}
+double contrast(QColor first, QColor second) {
+    double a = luminance(first), b = luminance(second);
+    return (qMax(a, b) + .05) / (qMin(a, b) + .05);
+}
+}
 
 class GuiTests : public QObject {
     Q_OBJECT
@@ -19,6 +35,55 @@ private slots:
             QFontDatabase::addApplicationFont(fonts + name);
         auto font = QRawFont::fromFont(QFont("Microsoft YaHei UI", 10));
         QVERIFY(font.isValid()); QVERIFY(font.supportsCharacter(uint(0x4e2d)));
+    }
+    void darkSystemPaletteKeepsCodeReadable() {
+        QPalette dark;
+        for (auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+            dark.setColor(group, QPalette::Window, QColor("#202020"));
+            dark.setColor(group, QPalette::Base, QColor("#202020"));
+            dark.setColor(group, QPalette::Button, QColor("#303030"));
+            for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+                dark.setColor(group, role, QColor("#f5f5f5"));
+        }
+        qApp->setPalette(dark);
+        applyTheme(*qApp);
+        Window window; window.show(); QApplication::processEvents();
+        const auto editors = window.findChildren<QPlainTextEdit*>();
+        QVERIFY(editors.size() >= 4);
+        for (auto* edit : editors) {
+            for (auto group : {QPalette::Active, QPalette::Inactive}) {
+                auto palette = edit->palette();
+                QVERIFY2(contrast(palette.color(group, QPalette::Text), palette.color(group, QPalette::Base)) >= 4.5,
+                         "Ordinary code / output must remain readable on the light editor background under a dark system palette");
+            }
+        }
+        auto* label = window.findChild<QLabel*>("brand");
+        QVERIFY(label);
+        auto* code = window.findChild<CodeEditor*>();
+        QVERIFY(code->toPlainText().contains("array.append(value)"));
+        auto* languages = window.findChild<QComboBox*>("languageSelector");
+        languages->setCurrentIndex(1);
+        QVERIFY(code->toPlainText().contains("std::cout"));
+        QVERIFY(contrast(code->palette().color(QPalette::Text), code->palette().color(QPalette::Base)) >= 4.5);
+        for (auto* selector : window.findChildren<QComboBox*>()) {
+            auto palette = selector->palette();
+            QVERIFY(contrast(palette.color(QPalette::Text), palette.color(QPalette::Base)) >= 4.5);
+        }
+        // Also emulate a palette change after startup, rather than only a dark
+        // palette at launch. Explicit stylesheet foregrounds must stay readable.
+        qApp->setPalette(dark); QApplication::processEvents();
+        for (auto* edit : editors) {
+            const auto palette = edit->palette();
+            QVERIFY(contrast(palette.color(QPalette::Text), palette.color(QPalette::Base)) >= 4.5);
+            QVERIFY(contrast(palette.color(QPalette::HighlightedText), palette.color(QPalette::Highlight)) >= 4.5);
+        }
+        for (auto* labelWidget : window.findChildren<QLabel*>()) if (labelWidget->text().startsWith("代码")) {
+            QVERIFY(contrast(labelWidget->palette().color(QPalette::WindowText), QColor("#f6f8fa")) >= 4.5);
+        }
+        QVERIFY(window.grab().save(QCoreApplication::applicationDirPath() + "/theme-cpp.png"));
+        languages->setCurrentIndex(0);
+        QVERIFY(window.grab().save(QCoreApplication::applicationDirPath() + "/theme-python.png"));
+        applyTheme(*qApp);
     }
     void runSeekPlayAndInvalidate() {
         Window window; window.show();

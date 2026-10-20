@@ -1,4 +1,5 @@
 #include "window.h"
+#include "theme.h"
 #include <QApplication>
 #include <QFile>
 #include <QFontDatabase>
@@ -14,20 +15,7 @@ int main(int argc, char** argv) {
             QFontDatabase::addApplicationFont(fonts + name);
     }
     app.setApplicationName("AlgoMotion"); app.setOrganizationName("AlgoMotion");
-    app.setStyle("Fusion"); app.setFont(QFont("Microsoft YaHei UI", 10));
-    app.setStyleSheet(R"(
-        QMainWindow { background: #f6f8fa; }
-        QLabel#brand { color: #123d4d; font-size: 24px; font-weight: 700; }
-        QLabel#muted { color: #718390; }
-        QPushButton { padding: 6px 12px; border: 1px solid #d3e0e6; border-radius: 5px; background: white; color: #21404d; }
-        QPushButton:hover { background: #e7f2f4; }
-        QPushButton:disabled { color: #a6b2b9; background: #f0f3f5; }
-        QPushButton#primary { background: #087f8c; color: white; border: 0; }
-        QComboBox { padding: 5px; min-width: 90px; }
-        QPlainTextEdit, QTreeWidget { border: 1px solid #dce5e9; background: white; selection-background-color: #bce4e7; }
-        QSplitter::handle { background: #e5ecef; }
-        QStatusBar { color: #647985; }
-    )");
+    applyTheme(app);
     Window window; window.show();
     if (app.arguments().contains("--smoke-test")) {
         QTimer::singleShot(100, &app, [&] { app.exit(window.smokeTest() ? 0 : 1); });
