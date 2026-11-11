@@ -12,7 +12,7 @@ QString operationText(const QString& op) {
         {"enqueue", "入队"}, {"dequeue", "出队"}, {"add_node", "创建节点"},
         {"remove_node", "删除节点及关联边"}, {"add_edge", "连接边"}, {"remove_edge", "删除边"},
         {"link", "连接孩子"}, {"unlink", "断开孩子"}, {"delete_subtree", "删除子树"},
-        {"visit", "访问节点"}, {"watch", "观察变量"}};
+        {"visit", "访问节点"}, {"watch", "观察变量"}, {"update", "更新结构"}};
     return names.value(op, op);
 }
 QString structureText(const QString& type) {

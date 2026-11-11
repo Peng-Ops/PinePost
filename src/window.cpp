@@ -3,6 +3,7 @@
 #include "editor.h"
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
@@ -48,7 +49,8 @@ Window::Window(QWidget* parent) : QMainWindow(parent) {
     examples_->setObjectName("exampleSelector");
     examples_->addItem("顺序表与链表", "linear"); examples_->addItem("栈：后进先出", "stack");
     examples_->addItem("队列：循环与回绕", "queue"); examples_->addItem("二叉树：连接与删除", "tree");
-    examples_->addItem("图：节点与边", "graph"); examples_->addItem("多结构数据流", "flow"); heading->addWidget(examples_);
+    examples_->addItem("图：节点与边", "graph"); examples_->addItem("多结构数据流", "flow");
+    examples_->addItem("自动推断示例（无 SDK）", "auto/plain"); heading->addWidget(examples_);
     run_ = new QPushButton("运行  F5"); run_->setObjectName("primary"); cancel_ = new QPushButton("取消");
     heading->addWidget(run_); heading->addWidget(cancel_); outer->addLayout(heading);
 
@@ -244,12 +246,19 @@ bool Window::saveCode() {
     currentFile_ = path; editor_->document()->setModified(false); status_->setText("已保存：" + path); return true;
 }
 void Window::loadSettings() {
+    // Automated GUI tests must not depend on a developer's local tool config.
+    if (qEnvironmentVariableIsSet("AM_IGNORE_LOCAL_SETTINGS")) return;
     QFile file(root_ + "/local.settings.json"); if (!file.open(QIODevice::ReadOnly)) return;
-    auto config = QJsonDocument::fromJson(file.readAll()).object();
+    QByteArray bytes = file.readAll();
+    // Editors such as Windows PowerShell 5 write a UTF-8 BOM; QJsonDocument
+    // rejects it, which would silently drop the user's settings.
+    if (bytes.startsWith("\xEF\xBB\xBF")) bytes.remove(0, 3);
+    auto config = QJsonDocument::fromJson(bytes).object();
     tools_.python = config.value("python").toString(tools_.python);
     tools_.compiler = config.value("compiler").toString(tools_.compiler);
     tools_.compileTimeout = qBound(1000, config.value("compile_timeout_ms").toInt(30000), 300000);
     tools_.runTimeout = qBound(50, config.value("run_timeout_ms").toInt(10000), 300000);
+    tools_.autoTrace = config.value("auto_trace").toBool(false);
 }
 void Window::configureTools() {
     if (runner_->busy()) return;
@@ -257,12 +266,16 @@ void Window::configureTools() {
     auto* python = new QLineEdit(tools_.python); auto* compiler = new QLineEdit(tools_.compiler);
     auto* compileTime = new QSpinBox; compileTime->setRange(1000, 300000); compileTime->setValue(tools_.compileTimeout); compileTime->setSuffix(" ms");
     auto* runTime = new QSpinBox; runTime->setRange(50, 300000); runTime->setValue(tools_.runTimeout); runTime->setSuffix(" ms");
+    auto* autoTrace = new QCheckBox("Python 自动推断（无需 algomotion；C++ 仍使用 SDK）");
+    autoTrace->setChecked(tools_.autoTrace);
     layout->addRow("Python 可执行文件", python); layout->addRow("C++ 编译器", compiler); layout->addRow("编译限时", compileTime); layout->addRow("运行限时", runTime);
+    layout->addRow("代码模式", autoTrace);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); layout->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) return;
     tools_.python = python->text(); tools_.compiler = compiler->text(); tools_.compileTimeout = compileTime->value(); tools_.runTimeout = runTime->value();
-    QJsonObject config{{"python", tools_.python}, {"compiler", tools_.compiler}, {"compile_timeout_ms", tools_.compileTimeout}, {"run_timeout_ms", tools_.runTimeout}};
+    tools_.autoTrace = autoTrace->isChecked();
+    QJsonObject config{{"python", tools_.python}, {"compiler", tools_.compiler}, {"compile_timeout_ms", tools_.compileTimeout}, {"run_timeout_ms", tools_.runTimeout}, {"auto_trace", tools_.autoTrace}};
     QFile file(root_ + "/local.settings.json");
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(config).toJson()) < 0) QMessageBox::warning(this, "保存设置失败", file.errorString());
 }
@@ -276,7 +289,7 @@ void Window::closeEvent(QCloseEvent* event) {
 }
 
 bool Window::smokeTest() {
-    return editor_->toPlainText().contains("algomotion") && examples_->count() == 6
+    return editor_->toPlainText().contains("algomotion") && examples_->count() == 7
         && canvas_->scene() && !runner_->busy();
 }
 

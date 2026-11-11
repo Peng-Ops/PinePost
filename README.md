@@ -2,11 +2,13 @@
 
 把 Python / C++ 中的数据结构操作变成可以前进、倒退和跳转的动画。C++17 + Qt 6 Widgets 桌面程序，真实调用本地 Python 和 C++ 编译器，不需要网站或服务器。
 
+v1.1.0 新增实验性的**自动推断模式**：普通 Python 代码不 import `algomotion`、不加任何标记，也能被追踪并生成同样的回放；C++ 仍使用配套 SDK。两种模式产出同一份 JSONL 协议，界面与回放完全复用。
+
 ## 背景与目标
 
 面向学过基础编程、正在学习数据结构的同学。只看代码和最终输出时，数组搬移、链表重接、队列回绕和树图连接常常不容易追踪。AlgoMotion 用配套容器记录语义事件，把代码位置、结构状态和显式变量观察放在一起查看。
 
-首版是代码驱动的结构实验台，不是通用调试器。需要使用 `algomotion` 容器；不会自动识别任意 `std::vector`、Python `list` 或自定义节点。
+首版是代码驱动的结构实验台，不是通用调试器。默认的配套 SDK 模式需要使用 `algomotion` 容器，不会自动识别任意 `std::vector` 或 Python `list`；v1.1.0 的实验性自动推断模式可以识别 Python 中常见的 `list[int]`、`.next` 链表和 `.left/.right` 二叉树，范围与限制见 [自动推断模式](docs/auto-mode.md)。
 
 v1.0.1 修复 Windows 深色主题下普通代码和标签变成白字的问题。应用采用统一浅色配色，Python / C++ 的普通标识符、符号、选中文字和输出均有明确前景色；详见 [配色回归截图](docs/screenshots/code-readability.png)。
 
@@ -18,6 +20,7 @@ v1.0.1 修复 Windows 深色主题下普通代码和标签变成白字的问题�
 - 元素移动、节点链接、访问记录、标记变量、执行代码行高亮。
 - 播放／暂停、前后单步、进度跳转、调速、缩放、平移、结构图 PNG 和事件 JSONL 导出。
 - 修改代码后清空旧回放，避免把旧结果与新代码混淆。
+- 自动推断模式（实验，仅 Python）：追踪器执行原程序，用 `sys.settrace` 观察每行执行后的对象图，从 `list[int]`、`.next` 链和 `.left/.right` 推断顺序表、单链表和二叉树，标量进入变量面板；代码无需改动。设计、限制和实测记录见 [自动推断模式](docs/auto-mode.md)。
 
 ## 构建与启动
 
@@ -91,6 +94,29 @@ int main() {
 
 标准输出和诊断显示整次真实执行的结果，不会随动画倒退；结构、变量和代码高亮随事件回放。
 
+### 自动推断模式（实验，仅 Python）
+
+打开「工具设置…」，勾选「Python 自动推断」，再选择示例「自动推断示例（无 SDK）」或打开自己的普通 `.py` 文件，点运行即可。被测代码里没有任何 SDK 调用：
+
+```python
+values = [12, 24, 24, 48]
+values.append(7)
+values.insert(1, 99)
+values[2] = 36
+
+class Node:
+    def __init__(self, value, next_node=None):
+        self.value = value
+        self.next = next_node
+
+head = Node(10)
+head = Node(20, head)
+head = Node(30, head)
+head = head.next
+```
+
+运行后得到 10 个事件：`values` 依次显示为 `[12,24,24,48]`、加 7、插入 99、把下标 2 改成 36、删除队首，`head` 显示为 `30→20→10` 后缩短为 `20→10`，与源码行逐行对应。该模式与 SDK 模式使用同一事件协议，回放、跳转、导出和截图功能一致；限制见下文与 [docs/auto-mode.md](docs/auto-mode.md)。
+
 全部方法和异常条件见 [SDK 接口](docs/sdk.md)。底部“标准输入”在运行前填写，启动时一次性送入并关闭输入流。
 
 ## 运行截图
@@ -102,6 +128,8 @@ int main() {
 ![二叉树](docs/screenshots/tree.png)
 
 ![图](docs/screenshots/graph.png)
+
+![自动推断模式：普通 Python 代码，无 import、无标记](docs/screenshots/auto.png)
 
 ## 课程知识与核心设计
 
@@ -135,10 +163,11 @@ int main() {
 
 ```powershell
 python tests/test_sdk.py
+python tests/test_auto_trace.py
 python tests/test_parity.py 'C:\Qt\Tools\mingw1310_64\bin\g++.exe'
 ```
 
-测试包括参考列表对照的随机插删、重复数值身份、队列回绕和空满、非法树连接、边清理、真实编译运行、标准输入、错误／超时／取消、输出限额、回放跳转，以及界面操作。双语示例共 118 个事件，逐事件比较协议字段、完整状态与标准输出；代码位置因语言不同单独检查。
+测试包括参考列表对照的随机插删、重复数值身份、队列回绕和空满、非法树连接、边清理、真实编译运行、标准输入、错误／超时／取消、输出限额、回放跳转，以及界面操作。双语示例共 118 个事件，逐事件比较协议字段、完整状态与标准输出；代码位置因语言不同单独检查。自动推断模式另有 6 个测试：无 SDK 推断、行号归属、二叉树合法性与非法 DAG 跳过、事件上限、不支持容器的容错。CTest 共 7 组。
 
 实际执行结果见 [验证记录](docs/validation.md)。不将自动测试通过等同于已经证明学习效果：目前没有进行学生使用实验。
 
@@ -146,6 +175,7 @@ python tests/test_parity.py 'C:\Qt\Tools\mingw1310_64\bin\g++.exe'
 
 - 首版仅针对 Windows 本地使用，不提供联网服务或不可信代码安全沙箱。限时和终止进程用于控制正常使用中的失控程序，不隔离文件、网络或系统调用。
 - 仅支持单文件、单线程的配套 SDK 使用方式。普通变量、用户自定义对象、函数栈及真实内存分配不会自动显示。
+- 自动推断模式（实验）只识别 `list[int]`、`.next` 链表、`.left/.right` 二叉树；忽略函数参数，因此构造函数和“把结构作为参数传入”的写法不会被单独展示；列表元素按位置识别，插入显示为数值变化而不是元素移动；栈和队列在推断模式下显示为顺序表；C++ 暂无自动推断，仍是 SDK 模式。
 - 结构元素为有符号 32 位整数；每结构最多 128 个节点，每次最多 16 个结构。树允许多个尚未连接的根；图无权，不支持重边和自环。
 - 默认编译 30 秒、运行 10 秒；最多 20,000 个事件、1 MiB 标准输出与错误输出合计、32 MiB 事件文件。失败时保留此前完整事件。
 - 每次容器操作是一个回放步骤，动画平滑展示该操作前后的变化；不会把所有底层元素复制或 CPU 指令逐条记录。删除动画会淡出节点。
@@ -156,7 +186,7 @@ python tests/test_parity.py 'C:\Qt\Tools\mingw1310_64\bin\g++.exe'
 
 ## 文档、来源与 AI 使用
 
-- [SDK 接口](docs/sdk.md)、[架构与协议](docs/architecture.md)、[验证记录](docs/validation.md)。
+- [SDK 接口](docs/sdk.md)、[架构与协议](docs/architecture.md)、[自动推断模式](docs/auto-mode.md)、[验证记录](docs/validation.md)。
 - [GitHub 上传操作](docs/github.md)、[提交报告模板](docs/report-template.md)、[代表性协作记录](docs/ai-collaboration.md)。
 - 教师作业要求保留于 `assignmentP.md`，编写者 Hongfei Yan，不属于本项目原创成果。
 - 参考：[Qt Widgets 文档](https://doc.qt.io/qt-6/qtwidgets-index.html)、[Qt Graphics View](https://doc.qt.io/qt-6/graphicsview.html)、[Python 标准库](https://docs.python.org/3/library/)、[C++ 容器参考](https://en.cppreference.com/w/cpp/container.html)。依赖 Qt、GCC、CMake、Ninja 和 Python；未复制外部项目的业务源码。Qt 运行库由本机工具部署，不提交仓库，发布二进制时需另外核对依赖许可。
@@ -166,6 +196,7 @@ python tests/test_parity.py 'C:\Qt\Tools\mingw1310_64\bin\g++.exe'
 参与环节：需求讨论、方案取舍、源码、示例、测试、调试和文档。
 用户实际完成：确定桌面程序方向、双语支持、首版结构范围、代码驱动和 GitHub 手动上传方式。
 AI 实际完成：本仓库首版代码、自动验证及上述文档；实际结果见验证记录。
+v1.1.0 自动推断模式（追踪器、测试、文档与 C++ 方案评估）同样由 AI 协作完成，取舍与未实现部分见 docs/auto-mode.md。
 本人后续需要完成：审查关键实现、独立运行和解释算法、如实补充自己的修改与学习结果。
 代表性记录：docs/ai-collaboration.md。
 ```

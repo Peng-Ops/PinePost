@@ -9,6 +9,9 @@ struct ToolConfig {
     QString compiler = QString::fromUtf8(AM_DEFAULT_CXX);
     int compileTimeout = 30000;
     int runTimeout = 10000;
+    // Experimental: trace plain Python code with sys.settrace instead of
+    // requiring the algomotion SDK. C++ keeps using the SDK for now.
+    bool autoTrace = false;
 };
 
 class Runner : public QObject {
@@ -29,6 +32,8 @@ signals:
 private:
     enum Phase { Idle, Compiling, Executing } phase_ = Idle;
     QString root_, runDir_, sourcePath_, tracePath_, sdkDir_, language_;
+    QString autoTracer_;
+    bool auto_ = false;
     QByteArray input_;
     ToolConfig tools_;
     QProcess process_;

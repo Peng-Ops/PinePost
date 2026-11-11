@@ -66,6 +66,13 @@ void Runner::run(const QString& language, const QString& source, const QByteArra
     if (!QDir().mkpath(runDir_)) { emit finished({}, false, "无法创建项目内运行目录"); return; }
     sdkDir_ = QCoreApplication::applicationDirPath() + "/sdk";
     if (!QFileInfo::exists(sdkDir_ + "/cpp/algomotion.hpp")) sdkDir_ = root_ + "/sdk";
+    auto_ = tools_.autoTrace && language == "python";
+    autoTracer_ = QCoreApplication::applicationDirPath() + "/tools/auto_trace.py";
+    if (!QFileInfo::exists(autoTracer_)) autoTracer_ = root_ + "/tools/auto_trace.py";
+    if (auto_ && !QFileInfo::exists(autoTracer_)) {
+        emit finished({}, false, "自动推断脚本缺失：tools/auto_trace.py");
+        return;
+    }
     sourcePath_ = runDir_ + (language == "cpp" ? "/program.cpp" : "/program.py");
     tracePath_ = runDir_ + "/trace.jsonl";
     QFile file(sourcePath_);
@@ -89,7 +96,9 @@ void Runner::launch(const QString& executable, const QStringList& args, int time
     environment.insert("PYTHONUTF8", "1");
     environment.insert("PYTHONIOENCODING", "utf-8");
     environment.insert("PYTHONDONTWRITEBYTECODE", "1");
-    environment.insert("PYTHONPATH", sdkDir_ + "/python" + QDir::listSeparator() + environment.value("PYTHONPATH"));
+    if (!auto_) {
+        environment.insert("PYTHONPATH", sdkDir_ + "/python" + QDir::listSeparator() + environment.value("PYTHONPATH"));
+    }
     environment.insert("PATH", QFileInfo(tools_.compiler).absolutePath() + QDir::listSeparator() + environment.value("PATH"));
     process_.setProcessEnvironment(environment);
     process_.setWorkingDirectory(runDir_);
@@ -99,8 +108,10 @@ void Runner::launch(const QString& executable, const QStringList& args, int time
 }
 
 void Runner::launchExecution() {
-    phase_ = Executing; emit status("正在运行并记录事件…");
+    phase_ = Executing;
+    emit status(auto_ ? "正在自动推断结构并记录事件…" : "正在运行并记录事件…");
     if (language_ == "cpp") launch(runDir_ + "/program.exe", {}, tools_.runTimeout);
+    else if (auto_) launch(tools_.python, {"-u", autoTracer_, sourcePath_}, tools_.runTimeout);
     else launch(tools_.python, {"-u", sourcePath_}, tools_.runTimeout);
 }
 

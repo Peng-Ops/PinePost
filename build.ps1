@@ -32,12 +32,18 @@ Check-Exit
 & $cmake --build $buildPath --parallel 4
 Check-Exit
 # Native executables can be briefly locked by Windows scanners after linking.
+# Native tools write warnings to stderr; with redirection PowerShell would turn
+# those into terminating errors under $ErrorActionPreference = 'Stop'. We check
+# the exit code explicitly below, so relax the preference for this call only.
+$deployPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 for ($deployAttempt = 1; $deployAttempt -le 3; $deployAttempt++) {
     & "$QtRoot\bin\windeployqt.exe" --release --compiler-runtime --no-translations "$binaryDirectory\AlgoMotion.exe"
     if ($LASTEXITCODE -eq 0) { break }
     if ($deployAttempt -eq 3) { Check-Exit }
     Start-Sleep -Milliseconds 500
 }
+$ErrorActionPreference = $deployPreference
 Copy-Item -LiteralPath "$QtRoot\plugins\platforms\qoffscreen.dll" -Destination "$binaryDirectory\platforms\qoffscreen.dll" -Force
 Copy-Item -LiteralPath "$QtRoot\bin\Qt6Test.dll" -Destination "$binaryDirectory\Qt6Test.dll" -Force
 if (!$SkipTests) {

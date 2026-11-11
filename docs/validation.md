@@ -87,3 +87,56 @@ ctest --test-dir build -R 'gui_' --output-on-failure
 结果：gui_smoke、gui_interaction 两组全部通过，总计 5.49 秒。GUI 详细报告为 5 passed（初始化、3 个测试函数、清理），0 failed。回归检查包含 Python / C++ 普通文字、活动／非活动状态、输出、选择文字、下拉框及启动后的调色板变化，前景／背景对比度至少 4.5:1。此次仅改变显示配色，未重复执行无关 SDK 算法测试。
 
 已查看在模拟深色系统配色下生成的 Python / C++ 窗口截图，普通变量和括号完整可见；Python 截图保存为 `screenshots/code-readability.png`。
+
+## v1.1.0：自动推断模式（Python）
+
+日期：2026-11-11。环境同上（Windows 11、Qt 6.11.0 MinGW、GCC 13.1.0、Python 3.10）。
+
+`.\build.ps1` 完整执行（配置、编译、Qt 部署、测试），最终结果：
+
+```text
+1/7 core               Passed   3.17 sec
+2/7 python_sdk         Passed   0.31 sec
+3/7 python_auto        Passed   0.88 sec
+4/7 language_parity    Passed  12.02 sec
+5/7 gui_smoke          Passed   0.43 sec
+6/7 gui_interaction    Passed   4.80 sec
+7/7 cpp_sdk            Passed   0.12 sec
+100% tests passed, 0 tests failed out of 7
+Total Test time (real) = 21.77 sec
+Ready: D:\code\shusuan\DAZUOYE\build\bin\AlgoMotion.exe
+```
+
+`python_auto` 是 `tests/test_auto_trace.py` 的 6 个测试：无 SDK 推断、行号归属、二叉树合法性、
+非法 DAG 跳过、事件上限、不支持容器的容错。
+
+端到端验证：使用 `--capture-demo` 在自动推断模式下真实运行 `examples/auto/plain.py`
+（被测代码零 import、零标记），进程退出码 0，产出 10 个事件，行号与源码逐条对应，
+窗口截图保存为 [screenshots/auto.png](screenshots/auto.png)：
+
+```text
+1 create seq_list    line=3  [12,24,24,48]
+2 insert seq_list    line=4  [12,24,24,48,7]
+3 insert seq_list    line=5  [12,99,24,24,48,7]
+4 write  seq_list    line=6  [12,99,36,24,48,7]
+5 erase  seq_list    line=7  [99,36,24,48,7]
+6 create linked_list line=16 [10]
+7 insert linked_list line=17 [20,10]
+8 insert linked_list line=18 [30,20,10]
+9 watch  found=20
+10 erase linked_list line=20 [20,10]
+```
+
+本次同时修复三个实际遇到的问题：
+
+1. `local.settings.json` 若带 UTF-8 BOM（Windows PowerShell 5 默认写法），`QJsonDocument`
+   会解析失败并静默丢弃设置；现读取时先去掉 BOM。
+2. GUI 测试会读取开发者本机的 `local.settings.json`，开启自动模式后与测试用例冲突；
+   新增 `AM_IGNORE_LOCAL_SETTINGS=1`，由 CTest 为 gui_smoke / gui_interaction 设置。
+3. `build.ps1` 的 `$ErrorActionPreference = 'Stop'` 会在 stderr 被重定向时把 windeployqt
+   的既有警告变成终止错误；部署阶段临时放宽，重新按退出码判断，完整脚本退出码恢复为 0。
+
+C++ 自动模式尚未实现。影子 STL 原型（`am::vector`，默认实参取行号 + 代理 `operator=` 取返回地址 +
+`addr2line` 解析）已真实编译运行并通过 `ReplayModel` 校验：`-O1`/`-O2` 下五次操作分别落在
+13/15/16/17/18 行，与源码一致。GDB 方案实测约 0.7 ms/断点（2 万事件约 14 s）。评估与取舍见
+[自动推断模式](auto-mode.md)。仍**未**进行学生学习效果实验。

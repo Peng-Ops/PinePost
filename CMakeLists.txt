@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AlgoMotion VERSION 1.0.1 LANGUAGES CXX)
+project(AlgoMotion VERSION 1.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -28,7 +28,9 @@ add_custom_target(runtime_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/sdk" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/sdk"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/examples" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/examples")
+        "${CMAKE_SOURCE_DIR}/examples" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/examples"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/tools" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/tools")
 add_dependencies(AlgoMotion runtime_assets)
 
 enable_testing()
@@ -38,18 +40,21 @@ add_test(NAME core COMMAND core_tests -o "${CMAKE_BINARY_DIR}/core-results.txt,t
 set_tests_properties(core PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME python_sdk COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_SOURCE_DIR}/tests/test_sdk.py")
+add_test(NAME python_auto COMMAND ${Python3_EXECUTABLE}
+    "${CMAKE_SOURCE_DIR}/tests/test_auto_trace.py")
+set_tests_properties(python_auto PROPERTIES TIMEOUT 60)
 add_test(NAME language_parity COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_SOURCE_DIR}/tests/test_parity.py"
     "${CMAKE_CXX_COMPILER}")
 set_tests_properties(language_parity PROPERTIES TIMEOUT 90)
 add_test(NAME gui_smoke COMMAND AlgoMotion --smoke-test)
 set_tests_properties(gui_smoke PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AM_IGNORE_LOCAL_SETTINGS=1" TIMEOUT 15)
 add_executable(gui_tests tests/test_gui.cpp)
 target_link_libraries(gui_tests PRIVATE algomotion_ui Qt6::Test)
 add_test(NAME gui_interaction COMMAND gui_tests -o "${CMAKE_BINARY_DIR}/gui-results.txt,txt")
 set_tests_properties(gui_interaction PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AM_IGNORE_LOCAL_SETTINGS=1" TIMEOUT 90)
 add_executable(cpp_sdk_tests tests/test_cpp_sdk.cpp)
 set_target_properties(cpp_sdk_tests PROPERTIES AUTOMOC OFF)
 target_include_directories(cpp_sdk_tests PRIVATE sdk/cpp)
