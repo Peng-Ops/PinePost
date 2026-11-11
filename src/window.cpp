@@ -50,6 +50,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent) {
     examples_->addItem("顺序表与链表", "linear"); examples_->addItem("栈：后进先出", "stack");
     examples_->addItem("队列：循环与回绕", "queue"); examples_->addItem("二叉树：连接与删除", "tree");
     examples_->addItem("图：节点与边", "graph"); examples_->addItem("多结构数据流", "flow");
+    examples_->addItem("STL 容器（仅 C++）", "stl/containers");
     examples_->addItem("自动推断示例（无 SDK）", "auto/plain"); heading->addWidget(examples_);
     run_ = new QPushButton("运行  F5"); run_->setObjectName("primary"); cancel_ = new QPushButton("取消");
     heading->addWidget(run_); heading->addWidget(cancel_); outer->addLayout(heading);
@@ -149,7 +150,18 @@ bool Window::confirmDiscard() {
 }
 void Window::loadExample() {
     auto language = language_->currentData().toString();
-    QFile file(exampleDir_ + "/" + examples_->currentData().toString() + (language == "cpp" ? ".cpp" : ".py"));
+    const auto example = examples_->currentData().toString();
+    // Some examples exist for one language only; say so instead of failing to
+    // open a file that was never there.
+    if (language != "cpp" && example.startsWith("stl/")) {
+        status_->setText("该示例只提供 C++ 版本：请先切换到 C++17。");
+        return;
+    }
+    if (language == "cpp" && example.startsWith("auto/")) {
+        status_->setText("该示例只提供 Python 版本：自动推断模式下运行。");
+        return;
+    }
+    QFile file(exampleDir_ + "/" + example + (language == "cpp" ? ".cpp" : ".py"));
     if (!file.open(QIODevice::ReadOnly)) { status_->setText("示例文件未找到：" + file.fileName()); return; }
     loading_ = true; editor_->setLanguage(language); editor_->setPlainText(QString::fromUtf8(file.readAll()));
     editor_->document()->setModified(false); currentFile_.clear(); loading_ = false; invalidate();
@@ -289,7 +301,7 @@ void Window::closeEvent(QCloseEvent* event) {
 }
 
 bool Window::smokeTest() {
-    return editor_->toPlainText().contains("algomotion") && examples_->count() == 7
+    return editor_->toPlainText().contains("algomotion") && examples_->count() == 8
         && canvas_->scene() && !runner_->busy();
 }
 

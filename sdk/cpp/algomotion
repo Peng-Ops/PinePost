@@ -1,0 +1,699 @@
+// <algomotion> — STL-shaped containers that record AlgoMotion protocol v1 events.
+//
+// Usage:
+//     #include <algomotion>
+//     int main() {
+//         algomotion::vector<int> a(algomotion::show);
+//         a.push_back(1);              // exact line from __builtin_LINE()
+//         a[0] = 2;                    // line resolved from the return address
+//     }
+//
+// Design notes
+// ------------
+// * Namespace `algomotion`, names identical to the STL (vector/stack/queue/list),
+//   so existing code compiles unchanged apart from the include and the
+//   `show`/`hide` constructor tag.
+// * Events go to $AM_TRACE_PATH (same contract as the Python SDK), so the
+//   desktop app needs no protocol change and the replay/GUI code is reused.
+// * Named operations take `int line = ALGOMOTION_LINE`: default arguments are
+//   evaluated at the call site, so the exact source line is known without any
+//   AM_STEP-style macro and without debug information.
+// * `container[i] = value` cannot use default arguments (C++ requires operator[]
+//   and operator= to take exactly one parameter). A proxy records the caller's
+//   return address instead; the runner resolves it to file:line with
+//   `addr2line` after the program exits (Runner::resolveWriteLines).
+// * Visibility is a tag (`algomotion::show` / `algomotion::hide`) rather than a
+//   `bool`, because `vector<int> v(true)` is ambiguous with `vector(size_type)`.
+#ifndef ALGOMOTION_STL_H
+#define ALGOMOTION_STL_H
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define ALGOMOTION_LINE __builtin_LINE()
+#define ALGOMOTION_FILE __builtin_FILE()
+#define ALGOMOTION_NOINLINE __attribute__((noinline))
+#define ALGOMOTION_HERE_OR_CALLER(location) \
+    if ((location).pc == 0) (location).pc = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0))
+#else
+#define ALGOMOTION_LINE 0
+#define ALGOMOTION_FILE ""
+#define ALGOMOTION_NOINLINE
+#define ALGOMOTION_HERE_OR_CALLER(location) ((void)(location))
+#endif
+
+namespace algomotion {
+
+struct show_t {};
+struct hide_t {};
+inline constexpr show_t show{};
+inline constexpr hide_t hide{};
+
+namespace detail {
+
+inline constexpr int kMaxNodes = 128;
+inline constexpr int kMaxStructures = 16;
+inline constexpr int kMaxEvents = 20000;
+
+struct Recorder {
+    std::FILE* out = nullptr;
+    bool ready = false;
+    int seq = 0;
+    int structures = 0;
+    bool truncated = false;
+
+    void ensure() {
+        if (ready) return;
+        ready = true;
+        const char* path = std::getenv("AM_TRACE_PATH");
+        if (path && *path) out = std::fopen(path, "wb");
+    }
+
+    static std::string escape(const std::string& text) {
+        std::string result;
+        for (char character : text) {
+            switch (character) {
+                case '"': result += "\\\""; break;
+                case '\\': result += "\\\\"; break;
+                case '\n': result += "\\n"; break;
+                case '\r': result += "\\r"; break;
+                case '\t': result += "\\t"; break;
+                default: result += character;
+            }
+        }
+        return result;
+    }
+
+    static int limit() {
+        const char* value = std::getenv("AM_MAX_EVENTS");
+        const int parsed = value ? std::atoi(value) : 0;
+        return parsed > 0 ? parsed : kMaxEvents;
+    }
+
+    void write(const std::string& body, int line, const char* file) {
+        ensure();
+        if (!out) return;
+        if (seq >= limit()) {
+            if (!truncated) {
+                truncated = true;
+                std::fprintf(stderr, "algomotion: event limit reached, recording stopped\n");
+            }
+            return;
+        }
+        ++seq;
+        std::fprintf(out,
+                     "{\"version\":1,\"seq\":%d,%s,\"source\":{\"file\":\"%s\",\"line\":%d}}\n",
+                     seq, body.c_str(), escape(file).c_str(), line);
+        std::fflush(out);
+    }
+};
+
+inline Recorder& recorder() {
+    static Recorder instance;
+    return instance;
+}
+
+inline std::string number(long long value) { return std::to_string(value); }
+
+inline std::string field(const char* key, long long value) {
+    return "\"" + std::string(key) + "\":" + std::to_string(value);
+}
+
+struct Location {
+    int line = 0;
+    const char* file = "";
+    std::uintptr_t pc = 0;
+};
+
+inline Location here(int line, const char* file) { return Location{line, file, 0}; }
+
+// Base for every visual structure: owns the protocol id, name and emission.
+class Structure {
+public:
+    Structure(const char* name, const char* type, bool visible)
+        : name_(name), type_(type), visible_(visible) {
+        if (!visible_) return;
+        if (recorder().structures >= kMaxStructures) {
+            std::fprintf(stderr,
+                         "algomotion: more than %d structures, this one will not be shown\n",
+                         kMaxStructures);
+            visible_ = false;
+            return;
+        }
+        id_ = "s" + std::to_string(++recorder().structures);
+    }
+    virtual ~Structure() = default;
+
+    bool visible() const { return visible_; }
+    void hide() { visible_ = false; }
+    void set_name(const char* name) { name_ = name; }
+    const char* name() const { return name_.c_str(); }
+    const char* id() const { return id_.c_str(); }
+
+protected:
+    std::string new_node_id() { return "n" + std::to_string(++node_counter_); }
+
+    void record(const char* op, const Location& location, const std::string& nodes,
+                const std::string& edges, const std::string& state_extra,
+                const std::string& detail_extra = std::string(),
+                const std::string& focus = std::string()) {
+        if (!visible_) return;
+        std::string body;
+        body.reserve(320 + nodes.size() + edges.size());
+        body += "\"kind\":\"structure\",\"structure\":\"";
+        body += id_;
+        body += "\",\"op\":\"";
+        body += op;
+        body += "\",\"state\":{\"id\":\"";
+        body += id_;
+        body += "\",\"name\":\"";
+        body += Recorder::escape(name_);
+        body += "\",\"type\":\"";
+        body += type_;
+        body += "\",\"nodes\":";
+        body += nodes.empty() ? "[]" : nodes;
+        body += ",\"edges\":";
+        body += edges.empty() ? "[]" : edges;
+        if (!state_extra.empty()) {
+            body += ',';
+            body += state_extra;
+        }
+        body += "},\"focus\":[";
+        body += focus;
+        body += "],\"detail\":{";
+        body += detail_extra;
+        if (location.pc != 0) {
+            if (!detail_extra.empty()) body += ',';
+            body += "\"pc\":";
+            body += std::to_string(static_cast<unsigned long long>(location.pc));
+        }
+        body += '}';
+        recorder().write(body, location.line, location.file);
+    }
+
+    int node_counter_ = 0;
+
+private:
+    std::string name_, type_, id_;
+    bool visible_ = true;
+};
+
+}  // namespace detail
+
+// ---------------------------------------------------------------------------
+// vector<T> — 顺序表 (seq_list)
+// ---------------------------------------------------------------------------
+template <class T>
+class vector : public detail::Structure {
+    static_assert(std::is_integral<T>::value, "algomotion::vector supports integral values");
+
+public:
+    using value_type = T;
+    using size_type = std::size_t;
+    using iterator = typename std::vector<T>::iterator;
+    using const_iterator = typename std::vector<T>::const_iterator;
+
+    vector() : detail::Structure("array", "seq_list", true) { create(ALGOMOTION_LINE, ALGOMOTION_FILE); }
+    explicit vector(show_t) : detail::Structure("array", "seq_list", true) {
+        create(ALGOMOTION_LINE, ALGOMOTION_FILE);
+    }
+    explicit vector(hide_t) : detail::Structure("array", "seq_list", false) {}
+    explicit vector(size_type count, show_t = show, int line = ALGOMOTION_LINE,
+                    const char* file = ALGOMOTION_FILE)
+        : detail::Structure("array", "seq_list", true), data_(count) {
+        create(line, file);
+    }
+    vector(std::initializer_list<T> init, show_t = show, int line = ALGOMOTION_LINE,
+           const char* file = ALGOMOTION_FILE)
+        : detail::Structure("array", "seq_list", true), data_(init) {
+        create(line, file);
+    }
+    vector(std::initializer_list<T> init, hide_t)
+        : detail::Structure("array", "seq_list", false), data_(init) {}
+
+    size_type size() const { return data_.size(); }
+    size_type capacity() const { return data_.capacity(); }
+    bool empty() const { return data_.empty(); }
+    iterator begin() { return data_.begin(); }
+    iterator end() { return data_.end(); }
+    const_iterator begin() const { return data_.begin(); }
+    const_iterator end() const { return data_.end(); }
+
+    const T& operator[](size_type index) const { return data_[index]; }
+
+    class reference {
+    public:
+        reference(vector& owner, size_type index, detail::Location location)
+            : owner_(owner), index_(index), location_(location) {}
+        operator T() const { return owner_.data_[index_]; }
+        // noinline so that __builtin_return_address(0) points into user code
+        ALGOMOTION_NOINLINE reference& operator=(const T& value) {
+            owner_.data_[index_] = value;
+            detail::Location location = location_;
+            ALGOMOTION_HERE_OR_CALLER(location);
+            owner_.write(index_, location);
+            return *this;
+        }
+        reference& operator=(const reference& other) { return *this = static_cast<T>(other); }
+        ALGOMOTION_NOINLINE reference& operator+=(const T& value) {
+            owner_.data_[index_] += value;
+            detail::Location location = location_;
+            ALGOMOTION_HERE_OR_CALLER(location);
+            owner_.write(index_, location);
+            return *this;
+        }
+
+    private:
+        vector& owner_;
+        size_type index_;
+        detail::Location location_;
+    };
+
+    reference operator[](size_type index) { return reference(*this, index, detail::Location{}); }
+    reference at(size_type index, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        return reference(*this, index, detail::here(line, file));
+    }
+
+    void push_back(const T& value, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        require_room();
+        data_.push_back(value);
+        record("insert", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(data_.size() - 1)) + ",\"moved\":0",
+               nearest(data_.size() - 1));
+    }
+    void pop_back(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (data_.empty()) throw std::out_of_range("algomotion::vector::pop_back on empty vector");
+        data_.pop_back();
+        record("erase", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               "\"moved\":0");
+    }
+    void insert(iterator position, const T& value, int line = ALGOMOTION_LINE,
+                const char* file = ALGOMOTION_FILE) {
+        require_room();
+        const size_type index = static_cast<size_type>(position - data_.begin());
+        data_.insert(position, value);
+        record("insert", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(index)) + ",\"moved\":" +
+                   detail::number(static_cast<long long>(data_.size() - index - 1)),
+               nearest(index));
+    }
+    void erase(iterator position, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (position == data_.end()) throw std::out_of_range("algomotion::vector::erase(end())");
+        const size_type index = static_cast<size_type>(position - data_.begin());
+        const std::string focus = nearest(index);
+        data_.erase(position);
+        record("erase", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(index)) + ",\"moved\":" +
+                   detail::number(static_cast<long long>(data_.size() - index)),
+               focus);
+    }
+    void clear(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        data_.clear();
+        record("erase", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               "\"moved\":0");
+    }
+
+private:
+    void require_room() const {
+        if (data_.size() >= static_cast<size_type>(detail::kMaxNodes))
+            throw std::length_error("algomotion::vector node limit reached");
+    }
+    std::string nearest(size_type index) const {
+        if (data_.empty()) return std::string();
+        const size_type last = data_.size() - 1;
+        return "\"e" + std::to_string(index <= last ? index : last) + "\"";
+    }
+    std::string nodes_json() const {
+        std::string json = "[";
+        json.reserve(2 + data_.size() * 24);
+        for (size_type i = 0; i < data_.size(); ++i) {
+            if (i) json += ',';
+            json += "{\"id\":\"e" + std::to_string(i) + "\",\"value\":" +
+                    detail::number(static_cast<long long>(data_[i])) + "}";
+        }
+        json += ']';
+        return json;
+    }
+    std::string edges_json() const { return std::string(); }
+    std::string state_extra() const {
+        const int capacity = static_cast<int>(data_.capacity());
+        return "\"size\":" + std::to_string(data_.size()) + ",\"capacity\":" +
+               std::to_string(capacity < detail::kMaxNodes ? capacity : detail::kMaxNodes);
+    }
+    void write(size_type index, detail::Location location) {
+        record("write", location, nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(index)), nearest(index));
+    }
+    void create(int line, const char* file) {
+        record("create", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               "\"moved\":0");
+    }
+
+    std::vector<T> data_;
+};
+
+// ---------------------------------------------------------------------------
+// stack<T> — 栈 (stack)
+// ---------------------------------------------------------------------------
+template <class T>
+class stack : public detail::Structure {
+    static_assert(std::is_integral<T>::value, "algomotion::stack supports integral values");
+
+public:
+    using size_type = std::size_t;
+
+    stack(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE)
+        : detail::Structure("stack", "stack", true) {
+        create(line, file);
+    }
+    explicit stack(show_t, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE)
+        : detail::Structure("stack", "stack", true) {
+        create(line, file);
+    }
+    explicit stack(hide_t) : detail::Structure("stack", "stack", false) {}
+
+    size_type size() const { return values_.size(); }
+    bool empty() const { return values_.empty(); }
+
+    void push(const T& value, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (values_.size() >= static_cast<size_type>(detail::kMaxNodes))
+            throw std::length_error("algomotion::stack node limit reached");
+        values_.push_back(value);
+        ids_.push_back(new_node_id());
+        record("push", detail::here(line, file), nodes_json(), std::string(), state_extra(),
+               std::string(), nearest());
+    }
+    T pop(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (values_.empty()) throw std::out_of_range("algomotion::stack::pop on empty stack");
+        const T value = values_.back();
+        const std::string focus = nearest();
+        values_.pop_back();
+        ids_.pop_back();
+        record("pop", detail::here(line, file), nodes_json(), std::string(), state_extra(),
+               std::string(), focus);
+        return value;
+    }
+    const T& top() const {
+        if (values_.empty()) throw std::out_of_range("algomotion::stack::top on empty stack");
+        return values_.back();
+    }
+
+private:
+    void create(int line, const char* file) {
+        record("create", detail::here(line, file), nodes_json(), std::string(), state_extra());
+    }
+    std::string nearest() const { return ids_.empty() ? std::string() : "\"" + ids_.back() + "\""; }
+    std::string nodes_json() const {
+        std::string json = "[";
+        for (size_type i = 0; i < values_.size(); ++i) {
+            if (i) json += ',';
+            json += "{\"id\":\"" + ids_[i] + "\",\"value\":" +
+                    detail::number(static_cast<long long>(values_[i])) + "}";
+        }
+        json += ']';
+        return json;
+    }
+    std::string state_extra() const {
+        return "\"size\":" + std::to_string(values_.size()) + ",\"capacity\":" +
+               std::to_string(detail::kMaxNodes);
+    }
+
+    std::vector<T> values_;
+    std::vector<std::string> ids_;
+};
+
+// ---------------------------------------------------------------------------
+// queue<T> — 循环队列 (queue), real circular slots
+// ---------------------------------------------------------------------------
+template <class T>
+class queue : public detail::Structure {
+    static_assert(std::is_integral<T>::value, "algomotion::queue supports integral values");
+
+public:
+    using size_type = std::size_t;
+
+    explicit queue(size_type capacity = 8, show_t = show, int line = ALGOMOTION_LINE,
+                   const char* file = ALGOMOTION_FILE)
+        : detail::Structure("queue", "queue", true), capacity_(checked(capacity)) {
+        slots_.resize(capacity_);
+        ids_.resize(capacity_);
+        create(line, file);
+    }
+    queue(size_type capacity, hide_t)
+        : detail::Structure("queue", "queue", false), capacity_(checked(capacity)) {
+        slots_.resize(capacity_);
+        ids_.resize(capacity_);
+    }
+    explicit queue(show_t, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE)
+        : queue(8, show, line, file) {}
+    explicit queue(hide_t) : queue(8, hide_t{}) {}
+
+    size_type size() const { return size_; }
+    size_type capacity() const { return capacity_; }
+    bool empty() const { return size_ == 0; }
+    bool full() const { return size_ == capacity_; }
+
+    void enqueue(const T& value, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (full()) throw std::length_error("algomotion::queue is full");
+        const size_type slot = (head_ + size_) % capacity_;
+        slots_[slot] = value;
+        ids_[slot] = new_node_id();
+        ++size_;
+        record("enqueue", detail::here(line, file), nodes_json(), std::string(), state_extra(),
+               detail::field("slot", static_cast<long long>(slot)), "\"" + ids_[slot] + "\"");
+    }
+    T dequeue(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (empty()) throw std::out_of_range("algomotion::queue::dequeue on empty queue");
+        const T value = slots_[head_];
+        const std::string focus = "\"" + ids_[head_] + "\"";
+        ids_[head_].clear();
+        slots_[head_] = T{};
+        head_ = (head_ + 1) % capacity_;
+        --size_;
+        record("dequeue", detail::here(line, file), nodes_json(), std::string(), state_extra(),
+               std::string(), focus);
+        return value;
+    }
+    const T& front() const {
+        if (empty()) throw std::out_of_range("algomotion::queue::front on empty queue");
+        return slots_[head_];
+    }
+
+private:
+    static size_type checked(size_type capacity) {
+        if (capacity < 1 || capacity > static_cast<size_type>(detail::kMaxNodes))
+            throw std::invalid_argument("algomotion::queue capacity must be 1..128");
+        return capacity;
+    }
+    void create(int line, const char* file) {
+        record("create", detail::here(line, file), nodes_json(), std::string(), state_extra());
+    }
+    std::string nodes_json() const {
+        std::string json = "[";
+        for (size_type offset = 0; offset < size_; ++offset) {
+            const size_type slot = (head_ + offset) % capacity_;
+            if (offset) json += ',';
+            json += "{\"id\":\"" + ids_[slot] + "\",\"value\":" +
+                    detail::number(static_cast<long long>(slots_[slot])) +
+                    ",\"slot\":" + std::to_string(slot) + "}";
+        }
+        json += ']';
+        return json;
+    }
+    std::string state_extra() const {
+        return "\"size\":" + std::to_string(size_) + ",\"capacity\":" +
+               std::to_string(capacity_) + ",\"head\":" + std::to_string(head_) +
+               ",\"tail\":" + std::to_string((head_ + size_) % capacity_);
+    }
+
+    size_type capacity_ = 8, head_ = 0, size_ = 0;
+    std::vector<T> slots_;
+    std::vector<std::string> ids_;
+};
+
+// ---------------------------------------------------------------------------
+// list<T> — 单链表 (linked_list), index based like the Python SDK
+// ---------------------------------------------------------------------------
+template <class T>
+class list : public detail::Structure {
+    static_assert(std::is_integral<T>::value, "algomotion::list supports integral values");
+
+public:
+    using size_type = std::size_t;
+
+    list(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE)
+        : detail::Structure("links", "linked_list", true) {
+        create(line, file);
+    }
+    explicit list(show_t, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE)
+        : detail::Structure("links", "linked_list", true) {
+        create(line, file);
+    }
+    explicit list(hide_t) : detail::Structure("links", "linked_list", false) {}
+    list(const list&) = delete;
+    list& operator=(const list&) = delete;
+    ~list() override { release(); }
+
+    size_type size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+
+    void push_front(const T& value, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        insert(0, value, line, file);
+    }
+    void push_back(const T& value, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        insert(size_, value, line, file);
+    }
+    void pop_front(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        erase(0, line, file);
+    }
+
+    void insert(size_type index, const T& value, int line = ALGOMOTION_LINE,
+                const char* file = ALGOMOTION_FILE) {
+        if (index > size_) throw std::out_of_range("algomotion::list index out of range");
+        if (size_ >= static_cast<size_type>(detail::kMaxNodes))
+            throw std::length_error("algomotion::list node limit reached");
+        Node* node = new Node{value, nullptr, new_node_id()};
+        if (index == 0) {
+            node->next = head_;
+            head_ = node;
+        } else {
+            Node* previous = at(index - 1);
+            node->next = previous->next;
+            previous->next = node;
+        }
+        ++size_;
+        record("insert", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(index)) + ",\"traversed\":" +
+                   detail::number(static_cast<long long>(index)) + ",\"moved\":0",
+               "\"" + node->id + "\"");
+    }
+    T erase(size_type index, int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        if (index >= size_) throw std::out_of_range("algomotion::list index out of range");
+        Node* removed = nullptr;
+        if (index == 0) {
+            removed = head_;
+            head_ = removed->next;
+        } else {
+            Node* previous = at(index - 1);
+            removed = previous->next;
+            previous->next = removed->next;
+        }
+        --size_;
+        const T value = removed->value;
+        const std::string focus = "\"" + removed->id + "\"";
+        delete removed;
+        record("erase", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(index)) + ",\"traversed\":" +
+                   detail::number(static_cast<long long>(index)) + ",\"moved\":0",
+               focus);
+        return value;
+    }
+    T get(size_type index) const {
+        if (index >= size_) throw std::out_of_range("algomotion::list index out of range");
+        return at(index)->value;
+    }
+    void set(size_type index, const T& value, int line = ALGOMOTION_LINE,
+             const char* file = ALGOMOTION_FILE) {
+        if (index >= size_) throw std::out_of_range("algomotion::list index out of range");
+        Node* node = at(index);
+        node->value = value;
+        record("write", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               detail::field("index", static_cast<long long>(index)), "\"" + node->id + "\"");
+    }
+    void clear(int line = ALGOMOTION_LINE, const char* file = ALGOMOTION_FILE) {
+        release();
+        record("erase", detail::here(line, file), nodes_json(), edges_json(), state_extra(),
+               "\"moved\":0");
+    }
+
+private:
+    struct Node {
+        T value;
+        Node* next;
+        std::string id;
+    };
+
+    void release() {
+        while (head_) {
+            Node* next = head_->next;
+            delete head_;
+            head_ = next;
+        }
+        size_ = 0;
+    }
+    Node* at(size_type index) const {
+        Node* current = head_;
+        for (size_type i = 0; i < index && current; ++i) current = current->next;
+        if (!current) throw std::out_of_range("algomotion::list index out of range");
+        return current;
+    }
+    void create(int line, const char* file) {
+        record("create", detail::here(line, file), nodes_json(), edges_json(), state_extra());
+    }
+    std::string nodes_json() const {
+        std::string json = "[";
+        for (Node* current = head_; current; current = current->next) {
+            if (json.size() > 1) json += ',';
+            json += "{\"id\":\"" + current->id + "\",\"value\":" +
+                    detail::number(static_cast<long long>(current->value)) + "}";
+        }
+        json += ']';
+        return json;
+    }
+    std::string edges_json() const {
+        std::string json = "[";
+        for (Node* current = head_; current && current->next; current = current->next) {
+            if (json.size() > 1) json += ',';
+            json += "{\"from\":\"" + current->id + "\",\"to\":\"" + current->next->id +
+                    "\",\"slot\":\"next\"}";
+        }
+        json += ']';
+        return json;
+    }
+    std::string state_extra() const { return "\"size\":" + std::to_string(size_); }
+
+    Node* head_ = nullptr;
+    size_type size_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// watch: explicit scalar observation (same as the Python SDK's am.watch)
+// ---------------------------------------------------------------------------
+namespace detail {
+template <class V>
+std::string json_value(V value) {
+    static_assert(std::is_integral<V>::value,
+                  "algomotion::watch supports integral, bool and string values");
+    return std::to_string(static_cast<long long>(value));
+}
+inline std::string json_value(bool value) { return value ? "true" : "false"; }
+inline std::string json_value(const char* value) { return "\"" + Recorder::escape(value) + "\""; }
+inline std::string json_value(const std::string& value) {
+    return "\"" + Recorder::escape(value) + "\"";
+}
+inline void emit_watch(const char* name, const std::string& value, int line, const char* file) {
+    std::string body = "\"kind\":\"watch\",\"name\":\"";
+    body += Recorder::escape(name);
+    body += "\",\"value\":";
+    body += value;
+    recorder().write(body, line, file);
+}
+}  // namespace detail
+
+template <class V>
+void watch(const char* name, const V& value, int line = ALGOMOTION_LINE,
+           const char* file = ALGOMOTION_FILE) {
+    detail::emit_watch(name, detail::json_value(value), line, file);
+}
+
+}  // namespace algomotion
+
+#endif  // ALGOMOTION_STL_H

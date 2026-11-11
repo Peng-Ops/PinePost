@@ -87,36 +87,73 @@ python tools/auto_trace.py program.py trace.jsonl
 （第 4 条的实际快照为 `[12,99,36,24,48,7]`；上表为排版需要省略了一个重复的 24。）
 完整 CTest：7 组全部通过。
 
-## C++ 的可行方案（评估，未实现）
+## C++：`<algomotion>` STL 同名容器（已实现）
 
-C++ 没有 `sys.settrace`。评估过三条路线：
+C++ 没有 `sys.settrace`。用户选择的方案是重写一组同名 STL 容器，放进 `algomotion`
+命名空间，只 include 一个头文件即可。**已实现并验证。**
 
-### 1. 同名影子 STL（推荐）
+### 接口
 
-思路：提供 `am::vector`、`am::queue`、`am::stack` 等接口相同的容器，内部包一层 `std::vector`，
-在每次操作时按协议写事件；用户只需把 `#include <vector>` 换成 `#include "am/vector.hpp"`。
+```cpp
+#include <algomotion>
+using namespace algomotion;
 
-已验证的关键点（原型在本次评估中真实编译运行）：
+int main() {
+    vector<int> values = {12, 24, 24, 48};   // 顺序表
+    values.push_back(7);
+    values[2] = 36;                          // 代理记录写入
+    list<int> links(show);                   // 单链表
+    stack<int> st(show);                     // 栈
+    queue<int> q(3, show);                   // 循环队列
+    q.enqueue(1);
+    watch("first", q.dequeue());
+}
+```
 
-- **行号可以无宏获得**：默认实参在调用点求值，
-  `void push_back(const T&, int line = __builtin_LINE(), const char* file = __builtin_FILE())`
-  就能拿到精确调用行。实测 `push_back`/`insert`/`erase` 分别落在 15/16/18 行，完全正确。
-- **`v[i] = x` 也能拿到行号**：C++ 标准规定 `operator[]`、`operator=` 只能有一个参数，
-  默认实参这条路走不通。做法是让非 const `operator[]` 返回代理对象，在代理的 `operator=`
-  里用 `__builtin_return_address(0)` 记录返回地址（`noinline`），运行后用 MinGW 的 `addr2line`
-  把「返回地址 − 1」解析成源码行（`-i` 取内联链最外层）。实测 `-O1` 与 `-O2` 下都得到 17 行。
-- **性能接近原生**：只在实际容器操作处写事件，不像逐行断点那样有固定开销。
-- **可见性参数**：用标签 `am::show` / `am::hide`，而不是 `bool`——`vector<int> v(true)` 这种
-  写法会与 `vector(size_type)` 重载产生歧义，标签更安全也更好读。
-- 用真实 `ReplayModel` 加载原型产出的 trace：`load_ok=1`，结构与行号全部正确。
+可见性用 `show` / `hide` 标签而不是 `bool`：`vector<int> v(true)` 会与
+`vector(size_type)` 重载歧义。默认可见。
 
-代价：用户必须改用 `am::` 容器（和现在必须用 SDK 容器一样），`std::sort`、范围 for、
-通过 `T&`/迭代器修改元素、把容器传给 `std::vector&` 参数等写法会失效或不可见；
-树/图这类用户自定义 `struct Node` 需要另外提供带代理成员的 `am::Node` 才能覆盖。
+### 两个关键机制
 
-### 2. GDB + DWARF（不推荐作为主方案）
+1. **命名操作的行号零成本**：默认实参在调用点求值，
+   `void push_back(const T&, int line = __builtin_LINE(), const char* file = __builtin_FILE())`
+   直接得到精确调用行，不需要 `AM_STEP`、不需要调试信息。
+2. **`v[i] = x` 的行号**：C++ 标准规定 `operator[]`、`operator=` 只能有一个参数，
+   默认实参走不通。做法是非 const `operator[]` 返回代理对象，代理的 `operator=` 标记
+   `noinline` 并记录 `__builtin_return_address(0)`；程序退出后桌面端（`Runner::resolveWriteLines`）
+   用 `addr2line -a -f -C -i` 把「返回地址 − 1」解析成源码行，取内联链最外层。
+   编译参数因此自动带上 `-g -no-pie -fno-pie`，保证运行地址等于链接地址。
 
-在 gdb 内逐行断点，命中时用调试信息读局部变量并推断结构。原型同样能让真实 `ReplayModel`
+### 实测结果
+
+端到端：`AlgoMotion --capture-demo … --example stl/containers --language cpp`，
+退出码 0，22 个事件，行号全部精确，`pc` 全部被解析（无残留）：
+
+```text
+ 1 create  seq_list    line=10  [12,24,24,48]
+ 2 insert  seq_list    line=12  [12,24,24,48,7]
+ 3 insert  seq_list    line=13  [12,99,24,24,48,7]
+ 4 write   seq_list    line=14  [12,99,36,24,48,7]
+ 5 erase   seq_list    line=15  [99,36,24,48,7]
+ 6 create  linked_list line=18  []
+ 7 insert  linked_list line=20  [10]
+...
+22 watch   first=1     line=42
+```
+
+截图见 [screenshots/stl.png](screenshots/stl.png)；`ctest` 中新增 `stl_sdk` 组，
+检查容器不变量、异常路径与协议基本字段（seq 连续、write 事件携带 pc）。
+
+### 覆盖范围与限制
+
+- 覆盖 STL 形状的容器：`vector`（顺序表）、`list`（单链表）、`stack`、`queue`（真实循环槽位）。
+- 树和图不是 STL 容器（用户自定义节点），仍使用语义 SDK `algomotion.hpp`。
+- 元素限整数类型；通过迭代器 / 范围 for / `std::sort` 修改元素不记录；`v[i]` 读取不产生事件。
+- 换 include 后代码基本不改，但不能把 `algomotion::vector` 传给 `std::vector&` 参数。
+
+### 备选方案：GDB + DWARF（未采用）
+
+在 gdb 内逐行断点，命中时用调试信息读局部变量并推断结构。原型可以让真实 `ReplayModel`
 接受，且**源码零改动**、能推断用户自定义节点。但实测：
 
 | 指标 | 结果 |
@@ -126,15 +163,5 @@ C++ 没有 `sys.settrace`。评估过三条路线：
 | 2 万事件推算 | 约 14 s，超过现有「运行 10 s」超时 |
 | 额外约束 | 必须 `-g -O0`，依赖本机 gdb |
 
-结论：能作为「不改任何代码」的兜底模式，但不适合做默认方案。
-
-### 3. 源码插桩 / LLVM 覆盖
-
-正则插桩对 C++ 不可靠；`-fsanitize-coverage` 只能拿到 PC、没有变量值，等于自己重写调试器；
-libclang AST 插桩可行但需要额外工具链。均不作为首选。
-
-### 结论
-
-C++ 自动模式的合理形态是：**影子 STL 容器覆盖顺序表/栈/队列/链表，`am::Node` 覆盖树和图**，
-保持「换 include、不改逻辑」的体验，行号靠 `__builtin_LINE()` 与 `addr2line` 补齐；
-GDB 模式作为「完全不想改代码」的可选后备。
+结论：作为「完全不想改代码」的可选后备，不作为默认方案。源码插桩 / LLVM 覆盖路线
+（只能拿到 PC、没有变量值）不如上述两种。

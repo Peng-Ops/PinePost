@@ -140,3 +140,41 @@ C++ 自动模式尚未实现。影子 STL 原型（`am::vector`，默认实参�
 `addr2line` 解析）已真实编译运行并通过 `ReplayModel` 校验：`-O1`/`-O2` 下五次操作分别落在
 13/15/16/17/18 行，与源码一致。GDB 方案实测约 0.7 ms/断点（2 万事件约 14 s）。评估与取舍见
 [自动推断模式](auto-mode.md)。仍**未**进行学生学习效果实验。
+
+### `<algomotion>` STL 同名容器（C++）
+
+用户确认「所有 STL 放进 `algomotion`，include 一个头文件即可」后实现，头文件为
+`sdk/cpp/algomotion`（无扩展名），命名空间 `algomotion`，包含 `vector`、`list`、`stack`、`queue`
+与 `watch`。本轮构建与测试：
+
+```text
+1/8 core               Passed   3.48 sec
+2/8 python_sdk         Passed   0.38 sec
+3/8 python_auto        Passed   0.88 sec
+4/8 language_parity    Passed  11.88 sec
+5/8 gui_smoke          Passed   0.45 sec
+6/8 gui_interaction    Passed   4.55 sec
+7/8 cpp_sdk            Passed   0.16 sec
+8/8 stl_sdk            Passed   0.24 sec
+100% tests passed, 0 tests failed out of 8
+Total Test time (real) = 22.07 sec
+```
+
+`stl_sdk` 检查四种容器的不变量与异常路径（空容器 pop、越界、容量 0/129、队列满与回绕、
+`hide` 容器不产生事件），并校验 trace 的 `seq` 连续、`write` 事件携带调用地址。
+
+端到端：`--capture-demo --example stl/containers --language cpp` 退出码 0，22 个事件，
+行号与示例源码逐条一致（10/12/13/14/15、18/20/21/22/23/24、27/29/30/31、34/36/37/38/39/40、42），
+trace 中不再残留 `pc` 字段，说明 `Runner::resolveWriteLines` 已全部解析。
+截图保存为 [screenshots/stl.png](screenshots/stl.png)。
+
+实现要点与坑（均已解决）：
+
+1. 命名操作的行号来自默认实参 `__builtin_LINE()`：默认实参在调用点求值，不需要 `AM_STEP`，也不需要调试信息。
+2. `v[i] = x` 无法用默认实参（标准要求 `operator[]`/`operator=` 只能有一个参数），改为代理对象在
+   `noinline operator=` 中记录 `__builtin_return_address(0)`，程序退出后由桌面端用
+   `addr2line -a -f -C -i` 解析「返回地址 − 1」并取内联链最外层。
+3. 为保证运行地址等于链接地址，C++ 编译参数加入 `-no-pie -fno-pie`；`addr2line` 取编译器同目录的工具，
+   找不到时静默跳过（事件保留、行号为 0），不让整次运行失败。
+4. 输出 JSON 需要自行拼装数组与转义（`nodes`/`edges`/`watch` 字符串），首版原型漏掉数组方括号，
+   由本地 `ReplayModel` 校验发现并修正；这也是保留「生成后必须过真实校验器」流程的原因。

@@ -1,6 +1,9 @@
 # 双语 SDK 接口
 
-Python：`import algomotion as am`。C++：`#include "algomotion.hpp"`，类型位于 `am::`。
+Python：`import algomotion as am`。C++ 有两种头文件：
+
+- `#include "algomotion.hpp"`：语义 SDK，类型位于 `am::`，用 `AM_STEP` 标记 C++ 代码位置，覆盖顺序表／链表／栈／队列／二叉树／图（本文其余部分）。
+- `#include <algomotion>`：STL 同名容器，类型位于 `algomotion::`，不需要任何标记，覆盖 `vector` / `list` / `stack` / `queue`（见文末章节）。
 
 在 GUI 运行时自动配置 SDK 路径。命令行运行 Python 时先设置 `PYTHONPATH` 指向 `sdk/python`，C++ 编译增加 `-I sdk/cpp -std=c++17`；`AM_TRACE_PATH` 指定输出 JSONL 路径，未指定时写当前目录 `algomotion.jsonl`。正常输出仍使用 print / cout。
 
@@ -75,4 +78,42 @@ AM_STEP(am::watch("message", "finished"));
 
 控制流仍由真正的 Python / C++ 执行。可用循环、条件、函数组织算法，但只有 SDK 操作和 watch 被记录。比较表达式本身不会自动高亮；需要教学解释时可增加 watch 记录比较结果。
 
-示例中的 `flow` 把值从顺序表取出，经显式变量送入循环队列，再送入栈。每个结构的节点身份独立，不能把跨结构的相同数值当成同一个对象。
+示例中的 `flow` 把值从顺序表取出，经显式变量送入循环队列，再送入栈。每个结构的节点身份独立，不能把跨结构的同类数值当成同一个对象。
+
+## `<algomotion>`：STL 同名容器（C++）
+
+只 include 一个头文件，容器名字与标准库相同，不需要 `AM_STEP`、不需要任何标记：
+
+```cpp
+#include <algomotion>
+using namespace algomotion;
+
+int main() {
+    vector<int> values = {12, 24, 24, 48};
+    values.push_back(7);
+    values.insert(values.begin() + 1, 99);
+    values[2] = 36;
+    values.erase(values.begin());
+
+    queue<int> q(3, show);        // 固定容量 3
+    q.enqueue(1); q.enqueue(2);
+    int first = q.dequeue();
+    watch("first", first);
+}
+```
+
+| 容器 | 对应结构 | 说明 |
+| --- | --- | --- |
+| `algomotion::vector<T>` | 顺序表 | 包装 `std::vector`，`begin/end` 是真实的 `std::vector` 迭代器；`operator[]` 返回代理以便记录 `v[i] = x` |
+| `algomotion::list<T>` | 单链表 | 真实 `next` 链；`push_front/push_back/insert(i,v)/erase(i)/get(i)/set(i,v)/clear`，按索引定位 |
+| `algomotion::stack<T>` | 栈 | `push/pop/top` |
+| `algomotion::queue<T>` | 循环队列 | 固定槽位数组 + `head/size`，`enqueue/dequeue/front`，容量 1..128 |
+| `algomotion::watch(name, value)` | 变量观察 | 支持整数、bool、字符串 |
+
+约定与限制：
+
+- 可见性用标签 `algomotion::show` / `algomotion::hide`，不是 `bool`：`vector<int> v(true)` 会与 `vector(size_type)` 重载歧义。默认可见，`hide` 的容器完全不产生事件。
+- 元素是整数类型（`static_assert` 限制），每结构 128 个节点、每次最多 16 个结构、20,000 个事件。
+- 命名操作（`push_back`、`insert`、`enqueue` 等）通过默认实参 `line = __builtin_LINE()` 取得调用行，无需调试信息、无需宏。
+- `v[i] = x` 在 C++ 中无法给 `operator[]`/`operator=` 加参数，因此代理记录调用者返回地址，程序退出后由桌面端用 `addr2line` 解析成源码行（编译自动加 `-g -no-pie`）。命令行单独编译运行时，该事件的 `line` 为 0，需要自己跑一次 `addr2line`。
+- 通过迭代器、范围 for、`std::sort` 修改元素不会被记录；`v[i]` 的读取也不产生事件。树和图仍然使用语义 SDK（`algomotion.hpp`），因为它们是用户自定义节点而不是 STL 容器。

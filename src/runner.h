@@ -43,6 +43,10 @@ private:
     QString failure_;
     QStringDecoder stdoutDecoder_{QStringDecoder::Utf8}, stderrDecoder_{QStringDecoder::Utf8};
     void launchExecution();
+    // <algomotion> records a return address for writes through operator[]
+    // (C++ forbids extra parameters on operator[]), so after the program exits
+    // we translate those addresses into source lines with addr2line.
+    void resolveWriteLines();
     void launch(const QString& executable, const QStringList& args, int timeout);
     void drain();
     void stop(const QString& reason);

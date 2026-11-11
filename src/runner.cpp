@@ -3,8 +3,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcessEnvironment>
+#include <QSaveFile>
+#include <QStringList>
 #include <QUuid>
+#include <QVector>
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -49,7 +54,10 @@ Runner::Runner(const QString& projectRoot, QObject* parent) : QObject(parent), r
             complete(false, QString("%1失败，退出码 %2；可查看已生成的完整事件。")
                 .arg(phase_ == Compiling ? "编译" : "运行").arg(code));
         } else if (phase_ == Compiling) launchExecution();
-        else complete(true, "运行完成，可回放事件。");
+        else {
+            if (language_ == "cpp") resolveWriteLines();
+            complete(true, "运行完成，可回放事件。");
+        }
     });
 }
 
@@ -82,7 +90,8 @@ void Runner::run(const QString& language, const QString& source, const QByteArra
     file.close();
     if (language == "cpp") {
         phase_ = Compiling; emit status("正在编译 C++…");
-        launch(tools_.compiler, {"-std=c++17", "-O0", "-g", "-finput-charset=UTF-8", "-fexec-charset=UTF-8",
+        launch(tools_.compiler, {"-std=c++17", "-O0", "-g", "-no-pie", "-fno-pie",
+            "-finput-charset=UTF-8", "-fexec-charset=UTF-8",
             "-I", sdkDir_ + "/cpp", sourcePath_, "-o", runDir_ + "/program.exe"}, tools_.compileTimeout);
     } else launchExecution();
 }
@@ -113,6 +122,88 @@ void Runner::launchExecution() {
     if (language_ == "cpp") launch(runDir_ + "/program.exe", {}, tools_.runTimeout);
     else if (auto_) launch(tools_.python, {"-u", autoTracer_, sourcePath_}, tools_.runTimeout);
     else launch(tools_.python, {"-u", sourcePath_}, tools_.runTimeout);
+}
+
+void Runner::resolveWriteLines() {
+    const QString program = runDir_ + "/program.exe";
+    const QString tool = QFileInfo(tools_.compiler).absolutePath() + "/addr2line.exe";
+    if (!QFileInfo::exists(program) || !QFileInfo::exists(tool)) return;
+    QFile trace(tracePath_);
+    if (!trace.open(QIODevice::ReadOnly)) return;
+    const auto data = trace.readAll();
+    trace.close();
+
+    auto lines = data.split('\n');
+    QVector<int> indices;
+    QStringList addresses;
+    for (int i = 0; i < lines.size(); ++i) {
+        if (lines[i].trimmed().isEmpty()) continue;
+        const auto event = QJsonDocument::fromJson(lines[i]).object();
+        const auto detail = event.value("detail").toObject();
+        if (!detail.contains("pc")) continue;
+        const qulonglong address = detail.value("pc").toVariant().toULongLong();
+        if (!address) continue;
+        indices.append(i);
+        // addr2line wants the address of the call, not the return address
+        addresses.append(QString("0x%1").arg(address - 1, 0, 16));
+    }
+    if (addresses.isEmpty()) return;
+
+    QProcess process;
+    process.start(tool, QStringList{"-a", "-e", program, "-f", "-C", "-i"} + addresses);
+    if (!process.waitForStarted(3000)) return;
+    if (!process.waitForFinished(15000)) { process.kill(); return; }
+    // One section per address, in argument order. With -i each section lists the
+    // inline chain from innermost to outermost; the last location is the user's
+    // statement, which is what we want.
+    const auto output = QString::fromLocal8Bit(process.readAllStandardOutput()).split('\n');
+    QStringList locations;
+    QString pendingFunction;
+    bool inSection = false;
+    for (const auto& raw : output) {
+        const auto text = raw.trimmed();
+        if (text.isEmpty()) continue;
+        if (text.startsWith("0x", Qt::CaseInsensitive)) {
+            inSection = true;
+            pendingFunction.clear();
+            locations.append(QString());
+            continue;
+        }
+        if (!inSection) continue;
+        if (pendingFunction.isEmpty()) { pendingFunction = text; continue; }
+        pendingFunction.clear();
+        locations.last() = text;
+    }
+
+    int resolved = 0;
+    for (int k = 0; k < indices.size() && k < locations.size(); ++k) {
+        const auto location = locations[k];
+        const int colon = location.lastIndexOf(':');
+        if (location.startsWith("??") || colon <= 0) continue;
+        bool ok = false;
+        const int line = location.mid(colon + 1).toInt(&ok);
+        if (!ok || line <= 0) continue;
+        auto event = QJsonDocument::fromJson(lines[indices[k]]).object();
+        auto source = event.value("source").toObject();
+        source.insert("file", location.left(colon));
+        source.insert("line", line);
+        event.insert("source", source);
+        auto detail = event.value("detail").toObject();
+        detail.remove("pc");
+        event.insert("detail", detail);
+        lines[indices[k]] = QJsonDocument(event).toJson(QJsonDocument::Compact);
+        ++resolved;
+    }
+    if (!resolved) return;
+
+    QSaveFile file(tracePath_);
+    if (!file.open(QIODevice::WriteOnly)) return;
+    for (const auto& line : lines) {
+        if (line.trimmed().isEmpty()) continue;
+        file.write(line);
+        file.write("\n");
+    }
+    file.commit();
 }
 
 void Runner::drain() {
