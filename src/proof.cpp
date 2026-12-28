@@ -33,7 +33,7 @@ void Window::proofPanel(QPainter& p){
     TreeInspection scan(t);
     int size=int(scan.paths.size());
     const auto& a=scan.paths.at(proofPath[0]);const auto& b=scan.paths.at(proofPath[1]);
-    basePanel(p,{92,39,1416,824},"红黑树检查",jobTitle(mission)+QString("    第 %1 步").arg(state.steps));
+    basePanel(p,{92,39,1416,824},"红黑树检查",deskName()+QString("    第 %1 步").arg(state.steps));
     plate(p,{131,153,803,422},5,C("#132c38"),C("#48666e"),3);
     for(int y=179;y<565;y+=21)for(int x=148;x<926;x+=21)p.fillRect(R(x,y,2,2),C("#25424c"));
     txt(p,{154,160,381,41},"点方形空叶，切换对照路径",19,sky,left);

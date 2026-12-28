@@ -195,6 +195,45 @@ static void graphAndTree(){
     }
     std::printf("Independent red-black deletions: %d\n",count);
 }
+static void regressionChecks(){
+    const auto& codes=lookup(P::Cascade);
+    const Script discard{{O::In},{O::Drop},{O::Jump,0}};
+    for(QString text:{"B","AC","AAACCC","C","A","ABC","DAABCCBE"}){
+        Sample input;ENSURE(decodeSample(codes,text,input).isEmpty());
+        auto s=simulate(codes,input,discard);
+        if(text=="B")ENSURE(judge(codes,input,s).isEmpty());
+        else ENSURE(s.steps==2&&s.error.contains("只能单独丢弃 B"));
+        ENSURE(judge(codes,input,simulate(codes,input,codes.example)).isEmpty());
+    }
+    const auto& addresses=lookup(P::Trie);
+    Sample input;ENSURE(decodeSample(addresses,"A AN ANT AX B\nA AN ANTZ B Z",input).isEmpty());
+    auto s=start(addresses,input);const auto& trie=*s.addresses;
+    int a=trie.child(0,'A'),an=trie.child(a,'N');
+    ENSURE(trie.count(0)==5&&trie.at(a).terminal&&trie.count(a)==4&&trie.count(an)==2);
+    ENSURE(trie.child(a,'Z')==-1&&trie.child(-1,'A')==-1&&trie.count(-1)==0);
+    while(!s.ended)advance(addresses,input,addresses.example,s);
+    ENSURE(s.out==Numbers({4,2,0,1,0})&&s.work==9 && &trie==s.addresses.get());
+    // Replaying from an earlier snapshot must not keep keys from the abandoned future.
+    for(auto& l:levels()){
+        const auto& sample=l.samples.front();
+        auto live=start(l,sample);std::vector<State> timeline;
+        while(!live.ended)recordStep(l,sample,l.example,live,timeline);
+        const auto keys=live.loops;const int total=live.steps;
+        ENSURE(judge(l,sample,live).isEmpty());
+        for(auto& frame:timeline)ENSURE(frame.loops.isEmpty());
+        for(int target:{total/2,0}){
+            ENSURE(rewindTo(target,live,timeline)&&live.steps==target);
+            while(!live.ended)recordStep(l,sample,l.example,live,timeline);
+            ENSURE(live.steps==total&&live.loops==keys&&judge(l,sample,live).isEmpty());
+        }
+    }
+    auto& mail=lookup(P::Delivery);auto t=mail.samples[0];
+    Script loop{{O::Jump,0}};auto stuck=start(mail,t);std::vector<State> steps;
+    while(!stuck.ended)recordStep(mail,t,loop,stuck,steps);
+    ENSURE(stuck.error.contains("重复")&&rewindTo(1,stuck,steps));
+    recordStep(mail,t,loop,stuck,steps);
+    ENSURE(stuck.error.contains("重复")&&stuck.steps==2);
+}
 static void creativePlay(){
     std::mt19937 rng(82607);
     // Arbitrary player experiments must halt, including missing targets,
@@ -235,6 +274,6 @@ static void staleParameters(){
 }
 int main(int argc,char**argv){
     QCoreApplication app(argc,argv);
-    allMissions();queues();graphAndTree();creativePlay();staleParameters();
+    regressionChecks();allMissions();queues();graphAndTree();creativePlay();staleParameters();
     std::printf("Solution runs: %d   script mutations: %d   assertions: %d\n",batches,mutations,checks);
 }

@@ -157,7 +157,7 @@ QString decodeSample(const Level& l,const QString& text,Sample& out){
             if(word.size()>4)return "每个词最多四个字母。";
             for(auto a:word)if(a<'A'||a>'Z')return "请使用英文字母。";
         }
-        if(trieNodes(s).size()>16)return "生成的树超过 16 个节点，请减少几个地址。";
+        if(AddressTrie(s.words,s.goal).size()>16)return "生成的树超过 16 个节点，请减少几个地址。";
         out=std::move(s);return {};
     }
     bool hasB=l.merge()||p==P::BTree||p==P::BPlus||p==P::Splice;

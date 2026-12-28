@@ -1,4 +1,5 @@
 #include "lessons.h"
+#include "dispatch.h"
 #include <algorithm>
 #include <iterator>
 #include <QDataStream>
@@ -110,6 +111,7 @@ void advance(const Level &l, const Sample &test, const Script &p, State &s) {
     if (s.pc < 0 || s.pc >= int(p.size())) { fail("请先放入指令。"); return; }
     if (s.steps >= stepLimit) { fail("执行已达 512 步。检查循环有没有出口。"); return; }
     const Card c = p[s.pc];
+    s.addedKey.clear();
     s.last = s.pc++;
     ++s.steps;
     if (auto problem=argumentIssue(l,test,int(p.size()),c);!problem.isEmpty()){
@@ -181,7 +183,11 @@ void advance(const Level &l, const Sample &test, const Script &p, State &s) {
             s.message += "  "+value(l,*s.hand);
         }
         break;
-    case O::Drop: if (!s.hand) fail("手里没有信可丢弃。"); else s.hand.reset(); break;
+    case O::Drop:
+        if(!s.hand)fail("手里没有信可丢弃。");
+        else if(l.puzzle==P::Cascade&&*s.hand!='B')fail("只能单独丢弃 B。栈顶为 A、手中为 C 时用「擦去一对」。");
+        else s.hand.reset();
+        break;
     case O::IsX: if (!s.hand) fail("先收信才能识别字符。"); else branch(*s.hand=='X'); break;
     case O::Empty: branch(l.puzzle==P::Lower?s.lo>s.hi:s.a.empty()); break;
     case O::Jump: branch(true); break;
@@ -291,8 +297,29 @@ void advance(const Level &l, const Sample &test, const Script &p, State &s) {
     if (!s.ended && s.pc<=s.last) {
         const auto key=checkpoint(l,s);
         if (s.loops.contains(key)) fail(QString("回到第 %1 行时状态重复，循环无法结束。").arg(s.pc+1));
-        else s.loops.insert(key);
+        else {s.loops.insert(key);s.addedKey=key;}
     }
+}
+// A snapshot holds just the checkpoint it added. Copying the complete set into
+// every frame would detach the hash table at each backward branch.
+void recordStep(const Level& l,const Sample& input,const Script& code,State& s,std::vector<State>& history){
+    if(s.ended)return;
+    auto keys=std::move(s.loops);
+    history.push_back(s);
+    s.loops=std::move(keys);
+    const int before=s.steps;
+    advance(l,input,code,s);
+    if(s.steps==before)history.pop_back();
+}
+bool rewindTo(int steps,State& s,std::vector<State>& history){
+    if(steps<0||steps>=int(history.size()))return false;
+    auto keys=std::move(s.loops);
+    auto undo=[&](const State& step){if(!step.addedKey.isEmpty())keys.remove(step.addedKey);};
+    undo(s);
+    for(int i=int(history.size())-1;i>steps;--i)undo(history[i]);
+    s=std::move(history[steps]);s.loops=std::move(keys);
+    history.resize(steps);
+    return true;
 }
 State simulate(const Level& l, const Sample& test, const Script &p) {
     State s = start(l,test);
@@ -322,7 +349,7 @@ QString judge(const Level &l, const Sample &test, const State &s) {
         }
         return {};
     }
-    if (l.graph()) return edgeStatus(test.graph,s.links);
+    if (l.graph()) return routeCheck(test,s.links);
     if (l.mail()) {
         if (s.hand) return "邮差手里还有一封信，别忘记处理。";
         if (!s.a.empty() || !s.b.empty() || !s.c.empty()) return QString("收件还有 %1 封。检查是否需要跳转回去。").arg(s.a.size()+s.b.size()+s.c.size());

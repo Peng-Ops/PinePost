@@ -129,10 +129,6 @@ bool applyOp(const Level& l,const Sample& t,Card c,State& s){
         if(s.stack.empty()||s.stack.back()!='A'||s.hand!='C')fail("只能擦去栈顶的 A 和手中的 C。");
         else{s.stack.pop_back();s.hand.reset();}
         break;
-    case O::Drop:
-        if(l.puzzle!=P::Cascade)return false;
-        if(s.hand!='B')fail("只能单独丢弃 B。");else s.hand.reset();
-        break;
     case O::LightTree:case O::ChooseTree:{
         if(s.stack.size()>=2){fail("先把选中的两棵树合成一棵。");break;}
         int id=c.arg;

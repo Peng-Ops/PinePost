@@ -224,10 +224,15 @@ void Window::network(QPainter&p){
         report(p,"当前集合",sets.join("     /     "));
     }else{
         QString t=QString("已铺   %1 / 4        里程   %2 公里").arg(s.links.size()).arg(weight(g,s.links));
-        if(s.chosen>=0)t+="        候选   "+edgeName(g,s.chosen);
+        if(sample().budget){
+            Graph open;for(int id:s.links)open.push_back(g[id]);
+            int toE=distances(open).at(4);
+            t=QString("建路 %1 / %2 公里      A 到 E   %3 / %4 公里").arg(weight(g,s.links)).arg(sample().budget)
+                .arg(toE==infinity?QString("未通"):QString::number(toE)).arg(sample().deadline);
+        }else if(s.chosen>=0)t+="        候选   "+edgeName(g,s.chosen);
         txt(p,strip,t,21,cream);
-        auto status=edgeStatus(g,s.links);
-        report(p,"路网检查",status.isEmpty()?"五座邮站全部连通，里程最短。":status);
+        auto status=routeCheck(sample(),s.links);
+        report(p,"路网检查",status.isEmpty()?(sample().budget?"材料够用，药箱能准时送到。":"五座邮站全部连通，里程最短。"):status);
     }
 }
 } // namespace post

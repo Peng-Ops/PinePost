@@ -31,7 +31,7 @@ void Window::turnDial(int number,bool relative){
 }
 void Window::signPacket(){
     if(!lab||!packetPreview.code)return;
-    record().expressCode=packetPreview.code;
+    drill=-1;record().expressCode=packetPreview.code;
     record().usingCustom=false;custom=packetPreview.input;selected=selectedRow=-1;
     resetMachine();setOverlay(M::None);save();
     announceSample(expressName(orderId())+" 已装车。程序和上次自拟数据均保留。");

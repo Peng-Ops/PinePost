@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QTest>
@@ -58,6 +60,11 @@ struct Harness {
         QTest::mouseRelease(&w,Qt::LeftButton,Qt::NoModifier,end);
         refresh(w);CHECK(!w.dragging);
     }
+    static void completeReview(Window& w){
+        int left=1600;
+        while(w.overlay==M::Checking&&left-->0)w.pulse(16);
+        CHECK(w.overlay!=M::Checking);refresh(w);
+    }
     static void advanceTime(Window&w,int ms=1500){w.clock+=ms;w.pulse(ms);refresh(w);}
     static void finish(Window&w){
         int left=stepLimit+2;
@@ -86,7 +93,7 @@ struct Harness {
             for(int j=0;j<steps&&!w.state.ended;j++)w.doStep();
             w.elapsed=1620;
         };
-        shot("title");
+        shot("title");w.openProfiles();shot("profiles");w.dismiss();
         w.loadMission(0,false);shot("arrival");w.storyAdvance();shot("arrival2");w.storyAdvance();
         shot("stage");w.openBook(false);shot("book");w.dismiss();
         w.setOverlay(M::Options);shot("preferences");w.dismiss();
@@ -131,6 +138,17 @@ struct Harness {
         w.wear(6);w.souvenir=3;w.setOverlay(M::Badges);shot("locker");jump(P::Pairs,2);shot("clothes");w.wear(0);w.souvenir=-1;
         w.chapterView=7;w.setOverlay(M::Album);shot("album");
         w.storyChapter=1;w.setOverlay(M::Letter);shot("letter");
+        w.home();w.openOrders(7);shot("orders");
+        for(int ch=1;ch<=12;ch++){
+            for(int k=0;k<3;k++){
+                w.enterLeg(ch,k);w.apply(w.level().example);w.fastForward();completeReview(w);
+                CHECK(w.overlay==M::Done);
+                w.clock+=ch==7&&k==2?2180:860;
+                shot(QString("relay-%1-%2").arg(ch).arg(k+1));
+            }
+            w.openOrders(ch);
+        }
+        shot("signed");w.home();
         jump(P::Match,11);shot("kmp");
         jump(P::Erase,1);shot("tree-delete");w.openProof();shot("proof");w.dismiss();w.doStep();w.elapsed=455;shot("tree-rotate");
         w.doStep();w.elapsed=1120;shot("tree-done");
@@ -139,6 +157,9 @@ struct Harness {
         jump(P::BPlus,5);shot("split");
         jump(P::Pairs,4);shot("pairs");
         jump(P::Balance,1);shot("gap");
+        w.apply({{Op::Extract},{Op::PaintDark,Gap}});w.openClinic();
+        w.updateReview();shot("checking");completeReview(w);shot("clinic");w.study(3);
+        w.apply(w.level().example);w.fastForward();completeReview(w);shot("clinic-win");w.dismiss();w.drill=-1;
         w.setOverlay(M::Samples);shot("cases");
         w.loadMission(id(P::Balance),true);w.showEditor();shot("custom");
         w.dismiss();w.openBook(true);shot("workshop");
@@ -219,7 +240,7 @@ static void play(Window&w){
                     CHECK(w.overlay==M::Story);click(w,A::Skip);
                 }
                 CHECK(w.overlay==M::None);
-                answer(w);click(w,A::Fast);
+                answer(w);click(w,A::Fast);completeReview(w);
             }
             CHECK(w.overlay==M::Done&&w.verdict.checked==int(w.level().samples.size()));
             CHECK(w.completed()==i+1);
@@ -266,10 +287,11 @@ static void play(Window&w){
         click(w,A::Title);CHECK(w.overlay==M::Title);
     }
 #include "interaction_checks.inc"
+#include "night_checks.inc"
     static void run(QString dest){
         Window w("");w.resize(1600,900);w.show();w.ticker.stop();refresh(w);
         if(!dest.isEmpty()){album(w,dest);return;}
-        play(w);w.hide();experiments();files();longSheets();specials();comparison();
+        play(w);w.hide();experiments();files();profiles();longSheets();specials();comparison();clinicChecks();orderChecks();
         std::printf("Desktop integration checks: %d\n",checks);
     }
 };

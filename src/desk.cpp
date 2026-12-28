@@ -30,16 +30,17 @@ void Window::paintEvent(QPaintEvent*){
 void Window::render(QPainter& p){
     hits.clear();p.fillRect(R(0,0,W,H),dark);
     bool special=overlay==M::Title||overlay==M::Story||overlay==M::Ending||overlay==M::Credits||
-                 overlay==M::Book||overlay==M::Album||overlay==M::Badges;
+                 overlay==M::Book||overlay==M::Orders||overlay==M::Album||overlay==M::Badges;
     if(special){
         if(overlay==M::Title)titleScreen(p);
         else if(overlay==M::Story||overlay==M::Ending)cutscene(p);
         else if(overlay==M::Book)book(p);
+        else if(overlay==M::Orders)orders(p);
         else if(overlay==M::Album)collection(p);
         else if(overlay==M::Badges)locker(p);
         else credits(p);
     }else{
-        if(originScreen==M::Title&&(overlay==M::Options||overlay==M::Help))titleScreen(p);
+        if(overlay==M::Profiles||(originScreen==M::Title&&(overlay==M::Options||overlay==M::Help)))titleScreen(p);
         else{header(p);scene(p);toolbox(p);task(p);notebook(p);console(p);}
         if(overlay!=M::None){hits.clear();p.fillRect(R(0,0,W,H),C(8,9,27,173));popup(p);}
     }
@@ -74,21 +75,27 @@ void Window::header(QPainter& p){
     p.fillRect(R(0,0,W,72),C("#191a30"));
     p.fillRect(R(0,0,W,4),C("#353149"));
     p.fillRect(R(0,65,W,3),C("#77423e"));p.fillRect(R(0,68,W,4),dark);
-    button(p,{17,10,144,44},A::Book,G::Pin,"线路图","选择沿线车站  ·  B",3);
-    auto& info=stop(level().chapter);
-    tag(p,{184,15,87,36},lab?C("#466089"):C("#543246"),lab?white:cream,lab?"工坊":where(mission),19);
+    button(p,{17,10,144,44},A::Book,onDuty()?G::Mail:G::Pin,onDuty()?"急令簿":"线路图",onDuty()?"回到站长急令  ·  B":"选择沿线车站  ·  B",3);
+    auto& info=stop(onDuty()?relayStation:level().chapter);
+    tag(p,{184,15,87,36},lab?C("#466089"):C("#543246"),lab?white:cream,onDuty()?"急令":lab?"工坊":where(mission),19);
     pix(p,{289,7,142,50},info.name,30,white,left,2);
     glyph(p,{442,33},20,G::Clock,warm);
     txt(p,{460,7,93,50},info.time,22,warm,left,true,2);
     line(p,{555,14},{555,51},C("#513646"),3);
     R sampleButton(577,10,175,44);
-    QString title=orderId()?expressName(orderId()):custom?"自拟数据":QString("样例 %1 / %2").arg(two(batch+1)).arg(two(int(level().samples.size())));
-    button(p,sampleButton,A::SampleList,G::Down,title,"选择输入数据。当前关有 "+QString::number(level().samples.size())+" 组标准样例。");
+    QString title=grouped()?training().groups[drill].title:orderId()?expressName(orderId()):custom?"自拟数据":QString("样例 %1 / %2").arg(two(batch+1)).arg(two(int(level().samples.size())));
+    button(p,sampleButton,A::SampleList,G::Down,title,grouped()?"切换练习范围":"选择输入数据。当前关有 "+QString::number(level().samples.size())+" 组标准样例。");
     button(p,{755,10,43,44},A::Sample,G::Next,{},"下一组样例",0,custom||level().samples.size()>1);
-    button(p,{807,10,111,44},lab?A::Lab:A::ToLab,G::Pen,lab?"改数据":"试验",lab?"编辑数据  ·  E":"带到自由工坊试一组自拟数据",lab?1:0);
+    if(onDuty())button(p,{807,10,111,44},A::Orders,G::Flag,QString("%1 / 3").arg(leg+1),"查看本单的交接步骤",1);
+    else button(p,{807,10,111,44},lab?A::Lab:A::ToLab,G::Pen,lab?"改数据":"试验",lab?"编辑数据  ·  E":"带到自由工坊试一组自拟数据",lab?1:0);
     line(p,{936,6},{936,62},C("#56374a"),3);
     R album(955,5,57,54);
-    if(!lab){
+    if(onDuty()){
+        pix(p,{964,8,300,50},dispatch(relayStation).title,24,cream,left);
+    }else if(level().puzzle==P::Balance){
+        button(p,{957,10,lab?166.:300.,44},A::Clinic,G::Chart,lab?"修复班":"黑印修复班  F7","按六种树形分组诊断  ·  F7",3);
+        if(lab)button(p,{1133,10,138,44},A::Packet,G::Mail,"加急件","按编号生成可复玩的新题  ·  G");
+    }else if(!lab){
         sprite(p,{961,8,42,48},art.stamps[level().chapter-1]);
         pix(p,{1015,7,158,50},rank(),24,hot(A::Badge)?gold:white,left,1);
         txt(p,{1167,9,94,46},QString("%1 / 12").arg(two(seals())),19,cream,right,true,2);
@@ -183,7 +190,7 @@ void Window::task(QPainter&p){
     R r(page+10,78,pageW-20,173);
     note(p,r,art.paper);
     R badge(r.right()-60,93,44,50);
-    sprite(p,badge,art.stamps[level().chapter-1]);
+    sprite(p,badge,art.stamps[(onDuty()?relayStation:level().chapter)-1]);
     pix(p,{1186,95,345,41},level().title,31,ink,left,1);
     para(p,{1187,139,371,55},custom?workshopBrief(level(),sample()):level().brief,19,ink,false,25,left);
     line(p,{1187,195},{1573,195},C("#d5a76e"),2,true);
@@ -311,7 +318,9 @@ void Window::notebook(QPainter&p){
         double y=std::clamp(rowY(dragSlot)-3,first-3,cap-2);line(p,{1182,y},{1569,y},gold,4);glyph(p,{1184,y},21,G::Play,gold);
     }
     p.fillRect(R(1177,860,405,24),deep);
-    if(lab)txt(p,{1189,859,384,26},"工坊练习   ·   不计入主线评级",16,teal,left);
+    if(onDuty())txt(p,{1189,859,384,26},QString("站长急令   ·   第 %1 段   ·   已交接 %2 / 3").arg(leg+1).arg(deliveredLegs(dispatches[relayStation-1].stamps)),16,gold,left);
+    else if(drill>=0)txt(p,{1189,859,384,26},QString("练习  %1 组   ·   当前样例 %2   ·   F7 换组").arg(trialCount()).arg(batch+1),16,teal,left);
+    else if(lab)txt(p,{1189,859,384,26},"工坊练习   ·   不计入主线评级",16,teal,left);
     else{
         for(int i=0;i<3;i++)star(p,{1196.+21*i,872},8.5,record().medals&(1<<i));
         txt(p,{1258,859,312,26},QString("挑战   ≤ %1 行    %2 ≤ %3").arg(level().parLines).arg(workName()).arg(level().parWork),16,cream,right);

@@ -1,5 +1,7 @@
 #pragma once
 #include "journey.h"
+#include "training.h"
+#include "dispatch.h"
 #include "express.h"
 #include "pixel.h"
 #include <QElapsedTimer>
@@ -29,10 +31,10 @@ enum class Action {
     Revisit,Volume,JumpTo,Badge,Fast,ChapterEnd,ClearBreak,Ticket,Outfit,Charm,Log,SeekStep,
     Proof,ProofLeaf,ProofSlot,ProofChange,ProofExtreme,
     Packet,PacketChange,PacketDigit,PacketRoll,PacketLoad,PacketRecall,
-    Compare,TrialCase,TrialFocus
+    Compare,TrialCase,TrialFocus,Profiles,SelectProfile,Clinic,Study,CancelReview,Orders,SelectOrder,Leg,NextOrder
 };
 enum class Overlay {None,Book,Help,Hint,Done,Failed,Clear,Argument,Input,Title,Options,Album,
-                    Story,Letter,Ending,Credits,Samples,Pause,Badges,Log,Proof,Packet,Compare};
+                    Story,Letter,Ending,Credits,Samples,Pause,Badges,Log,Proof,Packet,Compare,Profiles,Checking,Clinic,Orders};
 enum class Glyph {
     Sound,Mute,Full,Help,Note,Book,Down,Close,Up,Next,Prev,Bulb,Pen,
     Undo,Redo,Reset,Play,Pause,Step,Back,Speed,Bin,Plus,Flag,Tick,Star,
@@ -58,6 +60,16 @@ struct SaveEntry {
     SaveEntry()=default;
     explicit SaveEntry(Script s){scripts[0]=std::move(s);}
 };
+struct StationLog {
+    Stamps stamps;
+    std::array<SaveEntry,legCount> drafts;
+};
+using DispatchBook=std::array<StationLog,stationCount>;
+struct SlotInfo {
+    enum Status { Empty,Ready,Backup,Unreadable } status=Empty;
+    int deliveries=0,stars=0,chapter=1;
+    QString date;
+};
 struct ProgramEdit {
     Script code;
     int top=0;
@@ -67,6 +79,15 @@ struct TrialRow {
     std::vector<Run> cases;
     int count=0,work=0,total=0,firstError=-1,longest=0;
     int focus()const{return firstError>=0?firstError:longest;}
+};
+struct ReviewRun {
+    enum Purpose {Compare,Grade,Diagnose} purpose=Compare;
+    int checked=0,total=0,perTab=0;
+    Overlay previous=Overlay::None;
+    Numbers tabs;
+    Verdict result;
+    std::array<TrialRow,3> rows;
+    std::array<int,drillCount> passed{},firstMiss{};
 };
 struct PaperSession {
     std::vector<ProgramEdit> undo,redo;
@@ -108,8 +129,31 @@ private:
     QTimer ticker;
     QElapsedTimer timer;
     qint64 clock=0,lastTick=0,lastScroll=0,hoverAt=0,popupAt=0,lastDraw=0,enteredAt=0;
-    QString saveFile;
+    QString firstFile,saveFile;
+    QByteArray lastWritten;
+    int slot=0;
+    std::array<SlotInfo,3> previews;
+    QString slotPath(int index)const;
+    void selectProfile(int index);
+    void openProfiles();
+    void profiles(QPainter&);
     std::vector<SaveEntry> progress,bench;
+    DispatchBook dispatches;
+    int orderView=1,relayStation=1,leg=0;
+    std::optional<Level> assignment;
+    QString receiptText;
+    Overlay orderBack=Overlay::Title;
+    bool onDuty()const{return assignment.has_value();}
+    void openOrders(int station=0);
+    void orders(QPainter&);
+    void enterLeg(int station,int step);
+    void seat(int m);
+    void deliverLeg();
+    void receipt(QPainter&);
+    void relayNext();
+    QString deskName()const;
+    int stamped()const;
+    int legTotal()const;
     int mission=0,batch=0,starNow=0,selected=-1,selectedRow=-1,scroll=0;
     bool sound=true,canSave=true,playing=false,resolved=false;
     int rate=1,targetRow=-1,argPage=0,dragSlot=-1;
@@ -151,14 +195,31 @@ private:
     void comparePrograms();
     void trialPanel(QPainter&);
     void studyTrial(int tab,int sampleNumber);
-    int trialCount()const{return lab?1:int(level().samples.size());}
+    int drill=-1; // 0..5 grouped practice, 6 the entire set in the workshop
+    ReviewRun review;
+    bool oneInput()const{return lab&&drill<0;}
+    bool grouped()const{return drill>=0&&drill<drillCount;}
+    int trialCount()const;
+    int trialIndex()const;
+    int standardIndex(int)const;
+    void beginReview(ReviewRun::Purpose);
+    void updateReview();
+    void cancelReview();
+    void reviewMeter(QPainter&);
+    void gradeResult(Verdict);
+    void finishDelivery();
+    void openClinic();
+    void clinic(QPainter&);
+    void study(int id);
+    void drillSummary(QPainter&);
+    void nextDrill();
     QPlainTextEdit* editor=nullptr;
     QString editError;
     std::unique_ptr<Soundscape> audio;
-    const Level& level() const{return levels().at(mission);}
+    const Level& level() const{return onDuty()?*assignment:levels().at(mission);}
     const Sample& sample() const{return custom?*custom:level().samples.at(batch);}
-    SaveEntry& record(){return (lab?bench:progress).at(mission);}
-    const SaveEntry& record()const{return (lab?bench:progress).at(mission);}
+    SaveEntry& record(){return onDuty()?dispatches[relayStation-1].drafts[leg]:(lab?bench:progress).at(mission);}
+    const SaveEntry& record()const{return onDuty()?dispatches[relayStation-1].drafts[leg]:(lab?bench:progress).at(mission);}
     const Script& script()const{return record().scripts[record().active];}
     int orderId()const{return lab?record().expressCode:0;}
     Script sampleAnswer()const;

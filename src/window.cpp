@@ -20,13 +20,10 @@ using P=Puzzle;
 namespace {
 constexpr double speeds[]{.5,1,2,4,8};
 }
-Window::Window(const QString& path,QWidget* parent):QWidget(parent),saveFile(path){
+Window::Window(const QString& path,QWidget* parent):QWidget(parent),firstFile(path),saveFile(path){
     setWindowTitle("松果邮局  ·  最后一班邮车");setWindowIcon(QIcon(QPixmap::fromImage(px::icon())));
     setMinimumSize(896,504);setAttribute(Qt::WA_OpaquePaintEvent);setMouseTracking(true);setFocusPolicy(Qt::StrongFocus);
-    for(auto &l:levels()){progress.emplace_back(l.starter);bench.emplace_back(l.starter);}
-    load();wear(outfit);
-    chapterView=level().chapter;
-    resetMachine();
+    selectProfile(-1);
     editor=new QPlainTextEdit(this);editor->hide();editor->installEventFilter(this);
     editor->setLineWrapMode(QPlainTextEdit::NoWrap);
     editor->setStyleSheet("QPlainTextEdit {background:#11192b;color:#ffdeb0;border:3px solid #485673;padding:10px;selection-background-color:#ac562d;} QScrollBar:vertical{width:14px;background:#192237;} QScrollBar::handle:vertical{background:#da9255;min-height:28px;}");
@@ -45,7 +42,7 @@ void Window::restoreDisplay(){if(fullScreenChoice)showFullScreen();else show();}
 void Window::syncAudio(){
     if(!audio)return;
     bool home=overlay==M::Title||((overlay==M::Options||overlay==M::Credits||overlay==M::Help||overlay==M::Badges||overlay==M::Album)&&originScreen==M::Title);
-    int ch=overlay==M::Story?storyChapter:level().chapter;
+    int ch=overlay==M::Orders?orderView:overlay==M::Story?storyChapter:level().chapter;
     bool epilogue=overlay==M::Credits&&seenEnding&&(storyReplay||creditParent==M::Title);
     int track=epilogue||overlay==M::Ending?3:home?0:ch<=3?1:ch<=8?2:3;
     audio->set(track,sound?musicVolume:0,sound?effectsVolume:0,sound?ambientVolume:0,!home&&!epilogue&&overlay!=M::Ending,!epilogue&&(ch==4||ch==8));
@@ -81,10 +78,17 @@ void Window::setOverlay(M m){
 }
 void Window::changeLevel(int m){
     if(m<0||m>=int(progress.size()))return;
+    drill=-1;review={};
+    assignment.reset();
+    seat(m);
+}
+void Window::seat(int m){
     mission=m;batch=0;custom.reset();selected=-1;scroll=0;selectedRow=-1;breakLine=-1;undo.clear();redo.clear();
     otherPapers={};
     chapterView=level().chapter;enteredAt=clock;
-    if(lab){
+    if(onDuty()){
+        if(!record().visited)record().scripts[0]=level().starter;
+    }else if(lab){
         lastLab=mission;
         batch=record().chosenSample;
         if(record().expressCode){
@@ -112,7 +116,13 @@ void Window::openBook(bool free){
     chapterView=levels()[free?lastLab:lastCampaign].chapter;
     setOverlay(M::Book);
 }
-void Window::home(){titlePick=0;setOverlay(M::Title);save();}
+void Window::home(){
+    if(onDuty()){
+        assignment.reset();mission=lastCampaign;batch=0;custom.reset();selected=selectedRow=breakLine=-1;
+        drill=-1;scroll=0;resetMachine();
+    }
+    titlePick=0;setOverlay(M::Title);save();
+}
 void Window::resumeRoute(){
     storyReplay=false;resumeAfterLetter=false;
     // A player may have closed the window on a station's last results slip.
@@ -151,7 +161,10 @@ void Window::storyAdvance(bool skip){
 void Window::dismiss(){
     switch(overlay){
     case M::Title:return;
+    case M::Profiles:setOverlay(M::Title);break;
+    case M::Checking:cancelReview();break;
     case M::None:if(playing){playing=false;return;}setOverlay(M::Pause);break;
+    case M::Orders:if(orderBack==M::Title)home();else setOverlay(orderBack);break;
     case M::Book:setOverlay(mapParent);break;
     case M::Letter:case M::Story:case M::Ending:storyAdvance(true);break;
     case M::Credits:
@@ -293,6 +306,7 @@ void Window::tick(){
     pulse(delta);
 }
 void Window::pulse(qint64 delta){
+    if(overlay==M::Checking){updateReview();return;}
     if(dragging && clock-lastScroll>175 && mouse.x()>=page) {
         int n=scroll;
         if(mouse.y()<first+25)--n;
@@ -322,9 +336,7 @@ void Window::doStep(){
     if(state.ended){if(!resolved){evaluate();return;}resetMachine();}
     stoppedOnLine=false;
     if(state.steps==0)selected=-1;
-    history.push_back(state);
-    advance(level(),sample(),script(),state);
-    if(int(history.size())>state.steps)history.pop_back();
+    recordStep(level(),sample(),script(),state,history);
     elapsed=0;duration=510;
     if(state.last>=0){
         const auto op=script()[state.last].op;
@@ -342,7 +354,7 @@ void Window::doStep(){
 void Window::goBack(){
     playing=false;
     if(history.empty())return;
-    state=history.back();history.pop_back();resolved=false;duration=0;elapsed=0;
+    rewindTo(state.steps-1,state,history);resolved=false;duration=0;elapsed=0;
     stoppedOnLine=false;verdict={};wrongBatch=-1;failure.clear();seeRow(state.last);fx(Effect::Tap);update();
 }
 void Window::togglePlay(){
@@ -360,23 +372,21 @@ void Window::fastForward(){
     if(script().empty()){notify("请先放入指令。");return;}
     if(state.ended&&resolved)resetMachine();
     playing=false;
-    while(!state.ended){history.push_back(state);advance(level(),sample(),script(),state);}
-    if(int(history.size())>state.steps)history.pop_back();
+    while(!state.ended)recordStep(level(),sample(),script(),state,history);
     elapsed=duration=0;seeRow(state.last);evaluate();update();
 }
 void Window::evaluate(){
     playing=false;resolved=true;
     QString err=judge(level(),sample(),state);
-    if(err.isEmpty()){
-        if(lab){verdict.passed=true;verdict.checked=1;}
-        else{
-            verdict=verify(level(),script());
-            if(!verdict.passed){err=verdict.reason;wrongBatch=verdict.index;}
-        }
-    }
     if(!err.isEmpty()){
         failure=err;fx(Effect::Error);setOverlay(M::Failed);return;
     }
+    if(oneInput()){verdict.passed=true;verdict.checked=1;finishDelivery();}
+    else beginReview(ReviewRun::Grade);
+}
+void Window::finishDelivery(){
+    if(onDuty()){deliverLeg();return;}
+    if(drill>=0){fx(Effect::Win);setOverlay(M::Done);return;}
     newRank=firstClear=specialUnlock=false;starNow=0;
     if(orderId()){
         int earlier=expressStations();
@@ -403,6 +413,8 @@ QString Window::workName()const{return post::metric(level());}
 QString Window::goalText()const{return targetOf(level(),sample());}
 QString Window::speech()const{
     if(!failure.isEmpty())return failure;
+    if(resolved&&verdict.passed&&onDuty())return "本段交接成功。";
+    if(resolved&&verdict.passed&&drill>=0)return "练习范围内全部通过。";
     if(resolved&&verdict.passed)return lab?"这组数据通过了。":"全部验收通过。";
     if(stoppedOnLine)return "停在第 "+two(breakLine+1)+" 行之前";
     if(state.steps&&!state.message.isEmpty())return state.message;
@@ -444,9 +456,18 @@ bool Window::eventFilter(QObject* obj,QEvent* e){
 void Window::activate(const Hit& h){
     const int id=h.id;
     switch(h.action){
+    case A::Profiles:openProfiles();return;
+    case A::SelectProfile:selectProfile(id);return;
     case A::Title:home();break;
     case A::Quit:save();close();return;
     case A::Start:resumeRoute();break;
+    case A::Orders:openOrders(overlay==M::Book?chapterView:onDuty()?relayStation:0);return;
+    case A::SelectOrder:orderView=id;fx(Effect::Page);update();return;
+    case A::Leg:enterLeg(orderView,id);return;
+    case A::NextOrder:orderView=orderView%stationCount+1;save();update();return;
+    case A::Clinic:openClinic();return;
+    case A::Study:study(id);return;
+    case A::CancelReview:cancelReview();return;
     case A::Compare:comparePrograms();return;
     case A::TrialCase:studyTrial(id%3,id/3);return;
     case A::TrialFocus:studyTrial(id,trials.at(id).focus());return;
@@ -467,7 +488,10 @@ void Window::activate(const Hit& h){
     case A::ProofChange:proofSlot=id/2;changeProof(id%2?1:-1);break;
     case A::ProofLeaf:
         proofPath[proofSlot]=id;proofSlot=1-proofSlot;break;
-    case A::Book:openBook(overlay==M::Title?false:lab);break;
+    case A::Book:
+        if(onDuty())openOrders(relayStation);
+        else openBook(overlay==M::Title?false:lab);
+        break;
     case A::ToLab:
         if(overlay==M::Title||overlay==M::Pause)openBook(true);
         else{
@@ -512,9 +536,12 @@ void Window::activate(const Hit& h){
         if(isFullScreen()){showNormal();fullScreenChoice=false;}
         else{showFullScreen();fullScreenChoice=true;}
         save();break;
-    case A::SampleList:argPage=batch/20;setOverlay(M::Samples);break;
+    case A::SampleList:
+        if(grouped()){openClinic();return;}
+        argPage=batch/20;setOverlay(M::Samples);break;
     case A::Sample:case A::ChooseSample:
         if(h.action==A::ChooseSample)batch=std::clamp(id,0,int(level().samples.size())-1);
+        else if(grouped())batch=standardIndex((trialIndex()+1)%trialCount());
         else batch=custom?0:(batch+1)%int(level().samples.size());
         custom.reset();if(lab){record().usingCustom=false;record().expressCode=0;record().chosenSample=batch;save();}
         selected=selectedRow=-1;resetMachine();setOverlay(M::None);announceSample("已装入样例 "+QString::number(batch+1)+"，程序不变。");break;
@@ -561,6 +588,8 @@ void Window::activate(const Hit& h){
     case A::Close:dismiss();break;
     case A::Choose:loadMission(id,bookTab==1);break;
     case A::Next:
+        if(onDuty()){relayNext();return;}
+        if(drill>=0){nextDrill();return;}
         if(!lab&&mission==firstOf(level().chapter)+countIn(level().chapter)-1&&!(stampsRead&(1<<(level().chapter-1)))){
             storyChapter=level().chapter;storyReplay=false;setOverlay(M::Letter);
         }else nextStop();
@@ -589,12 +618,12 @@ void Window::activate(const Hit& h){
     case A::InputReset:editor->setPlainText(sampleText(level(),level().samples.at(batch)));editor->setFocus();break;
     case A::ExampleData:{
         Sample test;if(!lab||!decodeSample(level(),record().data,test).isEmpty())break;
-        record().usingCustom=true;record().expressCode=0;custom=std::move(test);selected=selectedRow=-1;
+        drill=-1;record().usingCustom=true;record().expressCode=0;custom=std::move(test);selected=selectedRow=-1;
         resetMachine();setOverlay(M::None);save();announceSample("上次自拟的数据已恢复。");break;
     }
     case A::InputUse:{
         Sample exam;editError=decodeSample(level(),editor->toPlainText(),exam);if(!editError.isEmpty())break;
-        custom=std::move(exam);record().usingCustom=true;record().expressCode=0;record().data=sampleText(level(),sample());selected=-1;selectedRow=-1;
+        drill=-1;custom=std::move(exam);record().usingCustom=true;record().expressCode=0;record().data=sampleText(level(),sample());selected=-1;selectedRow=-1;
         resetMachine();setOverlay(M::None);save();announceSample("自拟数据已保存，只验收这一组。");break;
     }
     case A::BackMenu:setOverlay(M::Pause);break;
@@ -606,7 +635,7 @@ void Window::mouseMoveEvent(QMouseEvent *e){
     mouse=local(e->position());
     Hit now=hit(mouse);
     if(!(now==hover)){hover=now;hoverAt=clock;
-        if(overlay==M::Title&&now&&now.action!=A::Badge&&now.id>=0&&now.id<6)titlePick=now.id;
+        if(overlay==M::Title&&now&&now.action!=A::Profiles&&now.action!=A::Badge&&now.id>=0&&now.id<7)titlePick=now.id;
     }
     if((down.action==A::Row || down.action==A::Add || lineParameter(down)) && (mouse-origin).manhattanLength()>6){
         if(!dragging){playing=false;dragging=true;lastScroll=clock;dragScrollStart=scroll;}
@@ -682,6 +711,12 @@ void Window::keyPressEvent(QKeyEvent *e){
     int k=e->key();bool ctrl=e->modifiers()&Qt::ControlModifier,enter=k==Qt::Key_Return||k==Qt::Key_Enter;
     auto key=[&](A action,int id=0){activate({action,id,{},{}});};
     if(k==Qt::Key_F11){key(A::Full);return;}
+    if(!onDuty()&&k==Qt::Key_F7&&!dragging&&!e->isAutoRepeat()&&level().puzzle==P::Balance){
+        if(overlay==M::Clinic)key(A::Close);
+        else if(overlay==M::None||overlay==M::Failed)key(A::Clinic);
+        return;
+    }
+    if(overlay==M::Clinic&&k>=Qt::Key_1&&k<=Qt::Key_6){key(A::Study,k-Qt::Key_1);return;}
     if(k==Qt::Key_F6&&!dragging&&!e->isAutoRepeat()){
         if(overlay==M::Compare)key(A::Close);
         else if(overlay==M::None)key(A::Compare);
@@ -738,10 +773,26 @@ void Window::keyPressEvent(QKeyEvent *e){
         else dismiss();
         update();return;
     }
+    if(overlay==M::Orders){
+        if(k==Qt::Key_Left||k==Qt::Key_Right)key(A::SelectOrder,(orderView+(k==Qt::Key_Left?10:12))%12+1);
+        if(k>=Qt::Key_1&&k<=Qt::Key_3)key(A::Leg,k-Qt::Key_1);
+        if(enter||k==Qt::Key_Space)key(A::Leg,std::min(2,deliveredLegs(dispatches[orderView-1].stamps)));
+        return;
+    }
+    if(overlay==M::Profiles){
+        if(k>=Qt::Key_1&&k<=Qt::Key_3)key(A::SelectProfile,k-Qt::Key_1);
+        return;
+    }
     if(overlay==M::Title){
-        if(k==Qt::Key_Up||k==Qt::Key_Down){titlePick=(titlePick+(k==Qt::Key_Up?5:1))%6;hover={};fx(Effect::Tap);}
+        if(k==Qt::Key_P){key(A::Profiles);return;}
+        if(k==Qt::Key_J){key(A::Orders);return;}
+        if(k==Qt::Key_Up||k==Qt::Key_Down){
+            constexpr std::array<int,7> order{0,1,6,2,3,4,5};
+            int at=int(std::find(order.begin(),order.end(),titlePick)-order.begin());
+            titlePick=order[(at+(k==Qt::Key_Up?6:1))%7];hover={};fx(Effect::Tap);
+        }
         if(enter||k==Qt::Key_Space){
-            constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit};key(items[titlePick],titlePick);
+            constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit,A::Orders};key(items[titlePick],titlePick);
         }
         update();return;
     }

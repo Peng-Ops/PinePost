@@ -74,7 +74,10 @@ void initAdvanced(const Level& l,const Sample& test,State& s){
         for(size_t i=0;i<s.b.size();i+=2)s.pages.push_back({s.b.at(i),s.b.at(i+1)});
         s.cursor=0;break;
     case P::BPlus:s.pages={s.a,s.b};s.table={s.b.front()};break;
-    case P::Trie:s.cursor=0;break;
+    case P::Trie:
+        s.cursor=0;
+        s.addresses=std::make_shared<const AddressTrie>(test.words,test.goal);
+        break;
     default:break;
     }
 }
@@ -342,12 +345,14 @@ case O::InPlace:
         }else if(c.op==O::WordEnd)branch(s.border>=prefix.size());
         else if(c.op==O::LetterDown){
             if(s.border>=prefix.size())bad("已走到查询串的结尾。");
-            else{++s.border;s.cursor=int(trieNodes(test).indexOf(prefix.left(s.border)));++s.work;}
+            else{
+                s.cursor=s.addresses->child(s.cursor,prefix.at(s.border++));
+                ++s.work;
+                s.message=s.cursor<0?"未找到这一支":QString("此节点下有 %1 户").arg(s.addresses->count(s.cursor));
+            }
         }else{
             if(s.border!=prefix.size()){bad("尚未读完这个前缀。");break;}
-            int found=0;
-            for(int i=0;i<test.goal;i++)if(test.words[i].startsWith(prefix))++found;
-            s.out.push_back(found);
+            s.out.push_back(s.addresses->count(s.cursor));
         }
         break;
     }

@@ -42,7 +42,7 @@ void Window::openLog(){
 }
 void Window::seekHistory(int steps){
     if(steps<0||steps>=int(history.size())){setOverlay(M::None);return;}
-    state=history[steps];history.resize(size_t(steps));
+    rewindTo(steps,state,history);
     playing=stoppedOnLine=resolved=false;elapsed=duration=0;
     selectedRow=selected=-1;wrongBatch=-1;failure.clear();verdict={};
     seeRow(state.pc);setOverlay(M::None);

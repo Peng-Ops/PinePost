@@ -38,16 +38,6 @@ QString metric(const Level& l){
     default:return "执行步数";
     }
 }
-QStringList trieNodes(const Sample& t){
-    QStringList nodes{QString()};
-    for(int k=0;k<t.goal;k++)for(int len=1;len<=t.words[k].size();len++){
-        auto prefix=t.words[k].left(len);if(!nodes.contains(prefix))nodes.push_back(prefix);
-    }
-    std::sort(nodes.begin(),nodes.end(),[](const QString& a,const QString& b){
-        return a.size()==b.size()?a<b:a.size()<b.size();
-    });
-    return nodes;
-}
 Numbers traversal(const Tree& tree,Puzzle puzzle){
     Numbers result;
     std::function<void(int)> go=[&](int k){

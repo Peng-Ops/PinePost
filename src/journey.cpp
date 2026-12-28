@@ -171,7 +171,7 @@ QString targetOf(const Level& l,const Sample& s){
     switch(l.puzzle){
     case P::Brackets:return goal(l,s)[0]?"验收   合格":"验收   退件";
     case P::Districts:return "邮区   A B C   /   D E";
-    case P::Routes:case P::Kruskal:return "连通五站   ·   总里程最短";
+    case P::Routes:case P::Kruskal:return s.budget?QString("建路 ≤ %1    送药 ≤ %2").arg(s.budget).arg(s.deadline):"连通五站   ·   总里程最短";
     case P::Shortest:return "起点 A   ·   五站最短距离";
     case P::Heap:return "每个父项 ≥ 左右孩子";
     case P::Runs:return QString("最少写入   %1").arg(optimalMerge(s.a));

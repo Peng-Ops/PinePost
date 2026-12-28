@@ -19,7 +19,7 @@ static void comparison(){
     key(w,Qt::Key_F6);key(w,Qt::Key_C);
     CHECK(w.batch==w.trials[2].longest&&w.record().active==2&&!w.stars());
     for(int m=0;m<int(levels().size());m++){
-        w.lab=false;w.changeLevel(m);w.apply(w.level().example);w.comparePrograms();refresh(w);
+        w.lab=false;w.changeLevel(m);w.apply(w.level().example);w.comparePrograms();completeReview(w);
         CHECK(w.trials[0].count==int(w.level().samples.size())&&w.trials[0].firstError==-1);
         CHECK(w.trials[0].work==workScore(w.level(),simulate(w.level(),w.level().samples.front(),w.script())));
         CHECK(w.trials[0].cases[w.trials[0].longest].steps==verify(w.level(),w.script()).maxSteps);
@@ -28,7 +28,7 @@ static void comparison(){
             key(w,Qt::Key_Home);CHECK(w.argPage==0&&!exists(w,A::PrevPage));
             key(w,Qt::Key_Right);CHECK(w.argPage==1);
             click(w,A::TrialCase,3*11);CHECK(w.batch==11&&w.overlay==M::None);
-            click(w,A::Compare);CHECK(w.argPage==1);
+            click(w,A::Compare);completeReview(w);CHECK(w.argPage==1);
             key(w,Qt::Key_B);CHECK(w.record().active==1&&w.script().empty()&&w.batch==11);
         }
     }
@@ -229,6 +229,43 @@ static void experiments(){
         click(w,A::Retry);click(w,A::Lab);CHECK(w.rect().contains(w.editor->geometry()));
         click(w,A::Close);CHECK(!w.editor->isVisible());
     }
+}
+static void profiles(){
+    QTemporaryDir root;CHECK(root.isValid());
+    const auto path=root.filePath("test-档案.json");
+    {
+        Window w(path);w.ticker.stop();w.resize(1280,720);w.show();refresh(w);
+        w.loadMission(0,false,false);w.apply(w.level().example);w.fastForward();w.home();refresh(w);
+        click(w,A::Profiles);CHECK(w.previews[0].stars==3&&w.previews[1].status==SlotInfo::Empty);
+        click(w,A::SelectProfile,1);CHECK(w.slot==1&&w.completed()==0&&w.script()==w.level().starter);
+        w.loadMission(id(P::Erase),true);w.apply(w.level().example);w.home();refresh(w);
+        key(w,Qt::Key_P);key(w,Qt::Key_3);CHECK(w.slot==2&&w.bench[id(P::Erase)].scripts[0].empty());
+        key(w,Qt::Key_P);key(w,Qt::Key_2);CHECK(w.bench[id(P::Erase)].scripts[0]==levels()[id(P::Erase)].example);
+    }
+    {Window w(path);CHECK(w.slot==1&&w.completed()==0);w.openProfiles();w.selectProfile(0);CHECK(w.stars()==3);}
+    QFile f(path);CHECK(f.open(QIODevice::ReadOnly));const auto original=f.readAll();f.close();
+    auto put=[&](QString file,QByteArray bytes){
+        QFile dst(file);CHECK(dst.open(QIODevice::WriteOnly)&&dst.write(bytes)==bytes.size());
+    };
+    auto doc=QJsonDocument::fromJson(original).object();
+    for(const auto& key:{"route","workshop"})for(int k=0;k<3;k++){
+        auto bad=doc;auto list=bad[key].toArray();
+        if(!k)list.removeAt(6);
+        if(k==1)list.replace(4,list.at(9));
+        if(k==2){auto item=list.at(0).toObject();item["mission"]=982;list.replace(0,item);}
+        bad[key]=list;put(path,QJsonDocument(bad).toJson());put(path+".bak",original);
+        Window w(path);CHECK(w.canSave&&w.stars()==3&&w.completed()==1);
+    }
+    auto newer=doc;newer["version"]=33;
+    put(path,QJsonDocument(newer).toJson());put(path+".bak",original);
+    {Window w(path);CHECK(!w.canSave&&w.stars()==0);}
+    doc["version"]=3;
+    auto legacy=QJsonDocument(doc).toJson();put(path,legacy);
+    {Window w(path);CHECK(w.stars()==3);w.save();}
+    QFile migrated(path+".v3");CHECK(migrated.open(QIODevice::ReadOnly)&&migrated.readAll()==legacy);
+    CHECK(f.open(QIODevice::ReadOnly)&&QJsonDocument::fromJson(f.readAll())["version"].toInt()==4);f.close();
+    {Window w(path);w.rate=2;put(path,"external");w.save();CHECK(!w.canSave);}
+    CHECK(f.open(QIODevice::ReadOnly)&&f.readAll()=="external");
 }
 static void files(){
     QTemporaryDir root;CHECK(root.isValid());

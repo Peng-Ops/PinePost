@@ -100,6 +100,7 @@ struct Harness {
             w.lab=false;w.changeLevel(mission);
             w.record().scripts={level.example,level.starter,Script{{level.palette[0]}}};
             w.comparePrograms();
+            while(w.overlay==Overlay::Checking)w.updateReview();
             for(w.argPage=0;w.argPage*8<w.trialCount();++w.argPage)paint();
             w.dismiss();
             if(level.puzzle==Puzzle::Balance){

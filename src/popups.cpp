@@ -20,6 +20,9 @@ void Window::basePanel(QPainter& p,R r,const QString& title,const QString& subti
 }
 void Window::popup(QPainter&p){
     switch(overlay){
+    case M::Checking:reviewMeter(p);break;
+    case M::Clinic:clinic(p);break;
+    case M::Profiles:profiles(p);break;
     case M::Input:inputBox(p);break;
     case M::Argument:args(p);break;
     case M::Options:settings(p);break;
@@ -46,6 +49,8 @@ void Window::popup(QPainter&p){
 }
 void Window::summary(QPainter& p,bool ok){
     const auto &l=level();
+    if(ok&&onDuty()){receipt(p);return;}
+    if(ok&&drill>=0){drillSummary(p);return;}
     if(!ok){
         bool other=wrongBatch>=0;
         QString which=orderId()?expressName(orderId()):custom?"自拟数据":QString("样例  %1 / %2").arg(two((other?wrongBatch:batch)+1)).arg(two(int(l.samples.size())));
@@ -56,7 +61,12 @@ void Window::summary(QPainter& p,bool ok){
         txt(p,{464,326,670,40},why,22,brown,left);
         line(p,{465,381},{1132,381},C("#cb9556"),2,true);
         para(p,{464,393,664,78},failure,23,ink,true,31,left);
-        txt(p,{440,512,722,69},other?"装入这组数据，程序和参数都会保留。":"保留现场后，用左方向键回退，再逐行检查。",20,sky,left);
+        if(l.puzzle==P::Balance&&!custom&&!onDuty()){
+            int i=other?wrongBatch:batch;
+            const auto& lesson=training().groups.at(training().labels.at(i));
+            txt(p,{440,511,470,58},"初始情形   ·   "+lesson.title,22,cream,left);
+            button(p,{914,512,248,53},A::Clinic,G::Chart,"分组诊断",lesson.hint,3);
+        }else txt(p,{440,512,722,69},other?"装入这组数据，程序和参数都会保留。":"保留现场后，用左方向键回退，再逐行检查。",20,sky,left);
         button(p,{437,607,183,63},A::Continue,G::Eye,"看现场","保留最后一帧  ·  Esc");
         button(p,{634,607,169,63},A::Hint,G::Bulb,"提示","看看本站的提示",3);
         button(p,{818,607,344,63},other?A::Inspect:A::Retry,G::Reset,other?QString("装入样例 %1").arg(wrongBatch+1):"重置再试","回到初始状态  ·  Enter",1);
@@ -154,7 +164,7 @@ void Window::args(QPainter& p){
 }
 void Window::hints(QPainter& p){
     const auto &l=level();
-    basePanel(p,{352,122,896,650},"小栗的随车笔记",jobTitle(mission));
+    basePanel(p,{352,122,896,650},"小栗的随车笔记",deskName());
     note(p,{397,240,806,181},art.paper);
     sprite(p,{428,278,113,113},art.faces[stop(l.chapter).speaker]);
     txt(p,{562,269,598,39},custom?"工坊提示":speaker(stop(l.chapter).speaker),21,brown,left);
@@ -187,7 +197,7 @@ void Window::samples(QPainter& p){
     int h=380+std::min(4,(n+4)/5)*77;
     double y=450-h*.5;
     basePanel(p,{379,y,842,double(h)},"选择样例",QString("共 %1 组").arg(n));
-    txt(p,{431,y+112,740,51},lab?"切换数据会重置现场。工坊只检查你选的这一组。":"演示使用选定的数据。运行成功后，主线还会检查所有样例。",20,sky,left);
+    txt(p,{431,y+112,740,51},drill>=0?"练习模式会检查当前范围内的全部样例。":lab?"切换数据会重置现场。工坊只检查你选的这一组。":"演示使用选定的数据。运行成功后，主线还会检查所有样例。",20,sky,left);
     int first=argPage*20;
     for(int k=0;k<20&&first+k<n;k++){
         int i=first+k;
@@ -219,11 +229,11 @@ void Window::samples(QPainter& p){
     button(p,{1001,y+h-93,166,54},A::Close,G::Prev,"返回","关闭  ·  Esc");
 }
 void Window::pauseMenu(QPainter& p){
-    basePanel(p,{524,119,552,668},"停靠一下",where(mission));
+    basePanel(p,{524,119,552,668},"停靠一下",onDuty()?"站长急令":where(mission));
     txt(p,{551,229,498,51},level().title,24,cream);
     constexpr A actions[]{A::Close,A::Book,A::Options,A::Guide,A::Title,A::Quit};
     constexpr G icons[]{G::Play,G::Pin,G::Settings,G::Help,G::Home,G::Close};
-    QStringList captions{"继续值班","线路图","游戏设置","操作手册","回到标题","保存并退出"};
+    QStringList captions{"继续值班",onDuty()?"急令簿":"线路图","游戏设置","操作手册","回到标题","保存并退出"};
     for(int j=0;j<6;j++)button(p,{607,298.+j*71,386,57},actions[j],icons[j],captions[j],{},j?0:1);
     txt(p,{550,722,500,38},canSave?"程序与进度自动保存到这台电脑":"本地保存不可用",18,canSave?sky:orange);
 }

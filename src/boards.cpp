@@ -403,14 +403,13 @@ void Window::indexBoard(QPainter& p){
 
 void Window::trieBoard(QPainter& p){
     const auto& t=sample();const auto& s=state;
-    auto keys=trieNodes(t);auto full=t.words.mid(0,t.goal);
-    auto queries=t.words.mid(t.goal);
-    int count=int(keys.size());
+    const auto& index=*s.addresses;
+    const auto queries=t.words.mid(t.goal);
+    int count=index.size();
     std::vector<Numbers> sons(count);int maxDepth=1;
-    for(int i=1;i<count;i++){
-        int depth=int(keys[i].size());maxDepth=std::max(maxDepth,depth);
-        int id=int(keys.indexOf(keys[i].left(depth-1)));
-        sons.at(id).push_back(i);
+    for(int i=0;i<count;i++){
+        maxDepth=std::max(maxDepth,index.at(i).depth);
+        for(int v:index.at(i).children)if(v>=0)sons[i].push_back(v);
     }
     int numLeaves=std::count_if(sons.begin(),sons.end(),[](const auto& a){return a.empty();});
     std::vector<V> points(count);
@@ -420,23 +419,29 @@ void Window::trieBoard(QPainter& p){
         for(auto v:sons[id])x+=place(v);
         if(sons[id].empty())x=midX(leaf++,numLeaves,std::min(190.,755./numLeaves));
         else x/=sons[id].size();
-        points[id]=V(x,222.+284.*keys[id].size()/maxDepth);return x;
+        points[id]=V(x,222.+284.*index.at(id).depth/maxDepth);return x;
     };
     place(0);
     QString query=queries.value(s.item);
-    auto prefix=query.left(s.border);
-    auto onPath=[&](int id){return prefix.startsWith(keys[id]);};
+    std::set<int> trail{0};int pos=0;
+    for(QChar c:query.left(s.border)){pos=index.child(pos,c);if(pos<0)break;trail.insert(pos);}
+    auto onPath=[&](int id){return trail.count(id)>0;};
+    auto under=[&](int id){
+        for(int v=id;v>=0;v=index.at(v).parent)if(v==s.cursor)return true;
+        return false;
+    };
     for(int i=0;i<count;i++)for(int child:sons[i])
         line(p,points[i],points[child],onPath(child)?gold:faint,onPath(child)?5:3);
     for(int i=0;i<count;i++){
-        auto at=points[i];bool terminal=full.contains(keys[i]),active=i==s.cursor;
-        bool matching=keys[i].startsWith(query)&&!query.isEmpty()&&s.border==query.size();
+        auto at=points[i];bool terminal=index.at(i).terminal,active=i==s.cursor;
+        bool matching=under(i)&&!query.isEmpty()&&s.border==query.size();
         C base=active?gold:terminal?jade:panel;
         if(terminal)dot(p,at,31,panel,matching?gold:teal,2);
         dot(p,at,25,base,onPath(i)?gold:terminal?teal:faint,3);
-        txt(p,box(at.x(),at.y(),49,48),i?keys[i].right(1):"根",i?26:19,active?ink:white,center,true,i?2:0);
+        txt(p,box(at.x(),at.y(),49,48),i?QString(index.at(i).letter):"根",i?26:19,active?ink:white,center,true,i?2:0);
     }
     tag(p,{67,198,166,39},jade,white,"双圈为完整地址");
+    tag(p,{67,244,166,34},panel,gold,QString("当前分支  %1 户").arg(index.count(s.cursor)));
     tag(p,{704,198,161,39},s.cursor<0?brown:panel,s.cursor<0?cream:teal,s.cursor<0?"没有这条路径":QString("已读   %1 / %2").arg(s.border).arg(query.size()));
     track(p,{72,558,790,65});
     txt(p,{90,561,133,57},"查询队列",20,pale,left);

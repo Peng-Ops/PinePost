@@ -1,5 +1,7 @@
 #pragma once
 
+#include "trie.h"
+#include <memory>
 #include <QByteArray>
 #include <QSet>
 #include <QString>
@@ -94,6 +96,7 @@ struct Sample {
     int limit = -1;
     Numbers c;
     QStringList words;
+    int budget=0,deadline=0; // Dual constraints for the rescue line only.
 };
 struct Level {
     Puzzle puzzle;
@@ -141,12 +144,13 @@ struct State {
     std::set<int> links, tried;
     int chosen = -1;
     bool reported = false;
-    QSet<QByteArray> loops; // Exact machine states at backward jumps, shared by snapshots.
+    std::shared_ptr<const AddressTrie> addresses;
+    QSet<QByteArray> loops; // Owned only by the live machine during playback.
+    QByteArray addedKey; // At most one new checkpoint per instruction.
 };
 enum Role { Gap, Ancestor, Brother, Nephew, Distant };
 int relative(const State&,int role);
 QString roleName(int role);
-QStringList trieNodes(const Sample&);
 Numbers traversal(const Tree&,Puzzle);
 Numbers sortedNeighbours(const Graph&,int town);
 Numbers bfsOrder(const Graph&);
@@ -171,6 +175,8 @@ int optimum(const Graph&);
 bool connected(const Graph&, const std::set<int>&, int u, int v);
 QString edgeStatus(const Graph&, const std::set<int>&);
 void advance(const Level&, const Sample&, const Script&, State&);
+void recordStep(const Level&,const Sample&,const Script&,State&,std::vector<State>& history);
+bool rewindTo(int steps,State&,std::vector<State>& history);
 State simulate(const Level&, const Sample&, const Script&);
 QString judge(const Level&, const Sample&, const State&);
 struct Verdict {
