@@ -1,10 +1,9 @@
-* text=auto
-.gitattributes text eol=lf
-.gitignore text eol=lf
-CMakeLists.txt text eol=lf
-*.cpp text eol=lf
-*.h text eol=lf
-*.hpp text eol=lf
-*.py text eol=lf
-*.md text eol=lf
+* text=auto eol=lf
+*.cmd text eol=crlf
 *.ps1 text eol=crlf
+*.png binary
+*.wav binary
+*.ttf binary
+*.ico binary
+# Verify-Art.ps1 checks the exact bytes of the exported art package.
+ArtKit/** -text -eol whitespace=cr-at-eol

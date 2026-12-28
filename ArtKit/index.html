@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>夜邮美术簿 · 松果邮局</title>
+<link rel="icon" href="items/panda.png" type="image/png">
+<link rel="stylesheet" href="album.css">
+<script src="atlas.js" defer></script>
+<script src="album.js" defer></script>
+</head>
+<body>
+<div class="book">
+  <header>
+    <h1><img src="items/wordmark.png" width="168" height="46" alt="松果邮局"><span>夜邮美术簿</span></h1>
+    <nav aria-label="翻页">
+      <a href="#motion" aria-current="page">动作放映室</a><a href="#postcards">沿线明信片</a>
+      <a href="#covers">封面印样</a><a href="#files">原图目录</a>
+    </nav>
+  </header>
+  <noscript>逐帧预览需要 JavaScript。也可以直接打开 characters、scenery 和 covers 文件夹浏览 PNG 原图。</noscript>
+  <aside id="warning" role="alert" hidden></aside>
+  <main>
+    <section id="motion" aria-label="小栗的动作放映室">
+      <div class="display">
+        <div class="screen">
+          <div class="scene-top">
+            <select id="station" aria-label="选择车站"></select>
+            <span id="time" class="mono"></span>
+            <div class="modes group" id="modes" aria-label="布景" role="group"></div>
+          </div>
+          <div class="glass"><canvas id="film" width="312" height="176" role="img" aria-label="小栗的动作预览"></canvas></div>
+          <div class="controls">
+            <button id="prev" title="上一帧（←）" aria-label="上一帧"><i class="arrow first"></i></button>
+            <button id="play" class="gold"></button>
+            <button id="next" title="下一帧（→）" aria-label="下一帧"><i class="arrow last"></i></button>
+            <span class="counter mono" id="counter"></span>
+            <label class="speed"><span>帧率</span>
+              <select id="fps" aria-label="每秒帧数"><option value="4">4 FPS</option><option value="8">8 FPS</option><option value="12" selected>12 FPS</option><option value="16">16 FPS</option><option value="24">24 FPS</option></select>
+            </label>
+          </div>
+          <div class="filmstrip" id="strip" role="group" aria-label="点选单帧"></div>
+        </div>
+        <aside class="kit">
+          <div class="eyebrow"><img src="items/envelope.png" width="25" height="19" alt=""> 小栗的衣箱 <span class="mono" id="suitNum"></span></div>
+          <div id="suits" class="suits group" aria-label="选择制服" role="group"></div>
+          <div class="row"><b id="uniform"></b><a class="filelink" id="sheet" target="_blank" rel="noopener">打开图集 ↗</a></div>
+          <hr>
+          <div class="eyebrow">动作 <span class="mono" id="size"></span></div>
+          <div class="group actions" id="poses" role="group" aria-label="选择动作"></div>
+          <div class="extras"><button id="mirror" aria-pressed="false">向右看</button><label>眼睛
+            <select id="eyes"><option value="auto">眨眼</option><option value="open">睁眼</option><option value="closed">闭眼</option></select>
+          </label></div>
+          <p class="note" id="note"></p>
+        </aside>
+      </div>
+      <div class="tips"><span>按 <kbd>空格</kbd> 暂停或播放　<kbd>←</kbd> <kbd>→</kbd> 逐帧　<kbd>A</kbd> <kbd>D</kbd> 换站</span><a id="still" target="_blank" rel="noopener"></a></div>
+    </section>
+    <section id="postcards" hidden aria-label="沿线明信片">
+      <div class="mail">
+        <div class="letterPhoto">
+          <div class="picture">
+            <img id="land" alt="站台合影"><b id="board"></b>
+          </div>
+          <div class="row caption"><strong id="photoName"></strong><span id="arrival" class="mono"></span></div>
+        </div>
+        <div class="letterBody">
+          <div class="row"><b id="topic"></b><canvas id="mark" width="44" height="50" role="img" aria-label="邮票"></canvas></div>
+          <div class="person"><canvas id="guest" width="56" height="56"></canvas><span id="speaker"></span></div>
+          <blockquote id="message"></blockquote>
+          <div class="person souvenir"><canvas id="pin" width="24" height="24"></canvas><span id="keepsake"></span></div>
+          <div class="group letterControls" id="views" role="group" aria-label="明信片画面"></div>
+        </div>
+      </div>
+      <div class="group stamps" id="stamps" role="group" aria-label="车站邮票"></div>
+      <div class="tips"><span>选一枚邮票换站，也可以按 <kbd>←</kbd> <kbd>→</kbd></span><a id="piclink" target="_blank" rel="noopener">打开原图 ↗</a></div>
+    </section>
+    <section id="covers" hidden aria-label="封面印样">
+      <div class="proofs">
+        <a class="proof" id="zoom" target="_blank" rel="noopener"><img id="print" alt="封面大图"></a>
+        <div class="proofList">
+          <div class="eyebrow">印样选择 <span class="mono" id="edition"></span></div>
+          <div id="gallery" class="group" role="group" aria-label="选择封面"></div>
+          <a target="_blank" class="filelink" rel="noopener" id="fullsize">查看原尺寸 ↗</a>
+        </div>
+      </div>
+      <div class="tips"><span>按 <kbd>←</kbd> <kbd>→</kbd> 翻页　点击印样放大</span><span>本地构图预览</span></div>
+    </section>
+    <section id="files" hidden aria-label="原图目录">
+      <div class="directory"><div class="group" id="folders" role="group" aria-label="素材分类"></div>
+        <a href="atlas.json" target="_blank" rel="noopener">图集数据 ↗</a>
+      </div>
+      <div id="contact"></div>
+    </section>
+  </main>
+  <footer><span>PINE POST <i>✦</i> THE LAST MAIL TRAIN</span> <span>美术资料 · 0.9.0</span></footer>
+</div>
+</body>
+</html>

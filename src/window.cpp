@@ -1,320 +1,797 @@
-#include "window.h"
-#include "canvas.h"
-#include "editor.h"
-#include <QAction>
+#include "draw.h"
+#include "effects.h"
 #include <QApplication>
-#include <QCheckBox>
-#include <QCloseEvent>
-#include <QComboBox>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QFileDialog>
-#include <QFormLayout>
-#include <QHBoxLayout>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QLabel>
-#include <QLineEdit>
-#include <QMenuBar>
-#include <QMessageBox>
-#include <QPlainTextEdit>
-#include <QPushButton>
-#include <QSignalBlocker>
-#include <QSlider>
-#include <QSpinBox>
-#include <QSplitter>
-#include <QStatusBar>
-#include <QTabWidget>
-#include <QTreeWidget>
-#include <QVBoxLayout>
-
-Window::Window(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle("AlgoMotion · 让数据结构动起来"); resize(1480, 920);
-    root_ = QString::fromUtf8(AM_SOURCE_ROOT);
-    if (!QFileInfo::exists(root_ + "/CMakeLists.txt")) root_ = QCoreApplication::applicationDirPath();
-    exampleDir_ = QCoreApplication::applicationDirPath() + "/examples";
-    if (!QFileInfo::exists(exampleDir_)) exampleDir_ = root_ + "/examples";
-    loadSettings(); runner_ = new Runner(root_, this);
-
-    auto* central = new QWidget; auto* outer = new QVBoxLayout(central); outer->setContentsMargins(16, 10, 16, 12);
-    auto* heading = new QHBoxLayout;
-    auto* title = new QLabel("AlgoMotion"); title->setObjectName("brand"); heading->addWidget(title);
-    auto* subtitle = new QLabel("本地执行 / 结构事件 / 可逆回放"); subtitle->setObjectName("muted"); heading->addWidget(subtitle); heading->addStretch();
-    language_ = new QComboBox; language_->addItem("Python", "python"); language_->addItem("C++17", "cpp"); heading->addWidget(language_);
-    language_->setObjectName("languageSelector");
-    examples_ = new QComboBox;
-    examples_->setObjectName("exampleSelector");
-    examples_->addItem("顺序表与链表", "linear"); examples_->addItem("栈：后进先出", "stack");
-    examples_->addItem("队列：循环与回绕", "queue"); examples_->addItem("二叉树：连接与删除", "tree");
-    examples_->addItem("图：节点与边", "graph"); examples_->addItem("多结构数据流", "flow");
-    examples_->addItem("STL 容器（仅 C++）", "stl/containers");
-    examples_->addItem("自动推断示例（无 SDK）", "auto/plain"); heading->addWidget(examples_);
-    run_ = new QPushButton("运行  F5"); run_->setObjectName("primary"); cancel_ = new QPushButton("取消");
-    heading->addWidget(run_); heading->addWidget(cancel_); outer->addLayout(heading);
-
-    auto* horizontal = new QSplitter;
-    editor_ = new CodeEditor; editor_->setObjectName("codeEditor");
-    auto* editorBox = new QWidget; auto* editLayout = new QVBoxLayout(editorBox); editLayout->setContentsMargins(0, 0, 0, 0);
-    editLayout->addWidget(new QLabel("代码  ·  Python 自动定位 / C++ 用 AM_STEP 标记")); editLayout->addWidget(editor_);
-    horizontal->addWidget(editorBox);
-    canvas_ = new Canvas; canvas_->setObjectName("structureCanvas"); horizontal->addWidget(canvas_);
-    inspector_ = new QTreeWidget; inspector_->setHeaderLabels({"状态 / 变量", "值"}); inspector_->setColumnWidth(0, 125); inspector_->setMinimumWidth(220);
-    inspector_->setObjectName("stateInspector");
-    horizontal->addWidget(inspector_); horizontal->setSizes({450, 760, 240}); horizontal->setStretchFactor(1, 1);
-
-    auto* tabs = new QTabWidget;
-    stdout_ = new QPlainTextEdit; stdout_->setReadOnly(true); stdout_->setPlaceholderText("用户程序的标准输出");
-    diagnostics_ = new QPlainTextEdit; diagnostics_->setReadOnly(true); diagnostics_->setPlaceholderText("编译器诊断、异常及运行状态");
-    input_ = new QPlainTextEdit; input_->setPlaceholderText("运行前填写标准输入；发送后关闭输入流，不支持运行中交互输入。");
-    tabs->addTab(stdout_, "标准输出"); tabs->addTab(diagnostics_, "诊断与状态"); tabs->addTab(input_, "标准输入");
-    auto* vertical = new QSplitter(Qt::Vertical); vertical->addWidget(horizontal); vertical->addWidget(tabs); vertical->setSizes({650, 130});
-    outer->addWidget(vertical, 1);
-    operation_ = new QLabel("选择示例并运行，查看真实执行产生的结构事件。"); operation_->setWordWrap(true); outer->addWidget(operation_);
-    auto* controls = new QHBoxLayout;
-    previous_ = new QPushButton("← 上一步"); play_ = new QPushButton("播放"); next_ = new QPushButton("下一步 →");
-    controls->addWidget(previous_); controls->addWidget(play_); controls->addWidget(next_);
-    slider_ = new QSlider(Qt::Horizontal); slider_->setRange(0, 0); controls->addWidget(slider_, 1);
-    slider_->setObjectName("progressSlider"); play_->setObjectName("playButton");
-    stepLabel_ = new QLabel("0 / 0"); controls->addWidget(stepLabel_);
-    speed_ = new QComboBox; for (double value : {.5, 1., 2., 4.}) speed_->addItem(QString::number(value) + "×", value);
-    speed_->setCurrentIndex(1); controls->addWidget(speed_);
-    auto* fit = new QPushButton("适应画布"); controls->addWidget(fit); outer->addLayout(controls); setCentralWidget(central);
-    status_ = new QLabel("就绪 · 本地代码工具；不是安全沙箱"); statusBar()->addWidget(status_, 1);
-
-    auto* fileMenu = menuBar()->addMenu("文件");
-    auto* open = fileMenu->addAction("打开代码…"); open->setShortcut(QKeySequence::Open); connect(open, &QAction::triggered, this, &Window::openCode);
-    auto* save = fileMenu->addAction("保存代码…"); save->setShortcut(QKeySequence::Save); connect(save, &QAction::triggered, this, [this] { saveCode(); });
-    auto* image = fileMenu->addAction("保存结构图 PNG…"); connect(image, &QAction::triggered, this, &Window::captureScreenshot);
-    auto* trace = fileMenu->addAction("保存事件 JSONL…"); connect(trace, &QAction::triggered, this, [this] {
-        if (runner_->busy() || !replay_.count() || !QFileInfo::exists(runner_->tracePath())) return;
-        auto path = QFileDialog::getSaveFileName(this, "保存事件", root_ + "/events.jsonl", "JSONL (*.jsonl)");
-        if (!path.isEmpty()) {
-            if (QFileInfo(path).absoluteFilePath() == QFileInfo(runner_->tracePath()).absoluteFilePath()) return;
-            QFile source(runner_->tracePath());
-            QFile target(path);
-            if (!source.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly) || target.write(source.readAll()) < 0)
-                QMessageBox::warning(this, "保存失败", "无法写入目标文件");
+#include <QScreen>
+#include <QResizeEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <QKeyEvent>
+#include <QClipboard>
+#include <QRandomGenerator>
+#include <QScrollBar>
+#include <algorithm>
+namespace post {
+using namespace layout;
+using namespace paint;
+using A=Action;
+using M=Overlay;
+using O=Op;
+using P=Puzzle;
+namespace {
+constexpr double speeds[]{.5,1,2,4,8};
+}
+Window::Window(const QString& path,QWidget* parent):QWidget(parent),saveFile(path){
+    setWindowTitle("松果邮局  ·  最后一班邮车");setWindowIcon(QIcon(QPixmap::fromImage(px::icon())));
+    setMinimumSize(896,504);setAttribute(Qt::WA_OpaquePaintEvent);setMouseTracking(true);setFocusPolicy(Qt::StrongFocus);
+    for(auto &l:levels()){progress.emplace_back(l.starter);bench.emplace_back(l.starter);}
+    load();wear(outfit);
+    chapterView=level().chapter;
+    resetMachine();
+    editor=new QPlainTextEdit(this);editor->hide();editor->installEventFilter(this);
+    editor->setLineWrapMode(QPlainTextEdit::NoWrap);
+    editor->setStyleSheet("QPlainTextEdit {background:#11192b;color:#ffdeb0;border:3px solid #485673;padding:10px;selection-background-color:#ac562d;} QScrollBar:vertical{width:14px;background:#192237;} QScrollBar::handle:vertical{background:#da9255;min-height:28px;}");
+    QObject::connect(editor,&QPlainTextEdit::textChanged,this,[this]{validateEditor();});
+    if(!saveFile.isEmpty()&&QApplication::platformName()!="offscreen")audio=std::make_unique<Soundscape>();
+    paint::systemType=traditionalFont;
+    overlay=M::Title;syncAudio();timer.start();ticker.setTimerType(Qt::PreciseTimer);
+    connect(&ticker,&QTimer::timeout,this,&Window::tick);ticker.start(16);
+}
+Window::~Window(){ticker.stop();save();}
+QSize Window::sizeHint()const{
+    auto a=QGuiApplication::primaryScreen()->availableGeometry().size();
+    return QSize(W,H).scaled(qMax(896,int(a.width()*.94)),qMax(504,int(a.height()*.91)),Qt::KeepAspectRatio);
+}
+void Window::restoreDisplay(){if(fullScreenChoice)showFullScreen();else show();}
+void Window::syncAudio(){
+    if(!audio)return;
+    bool home=overlay==M::Title||((overlay==M::Options||overlay==M::Credits||overlay==M::Help||overlay==M::Badges||overlay==M::Album)&&originScreen==M::Title);
+    int ch=overlay==M::Story?storyChapter:level().chapter;
+    bool epilogue=overlay==M::Credits&&seenEnding&&(storyReplay||creditParent==M::Title);
+    int track=epilogue||overlay==M::Ending?3:home?0:ch<=3?1:ch<=8?2:3;
+    audio->set(track,sound?musicVolume:0,sound?effectsVolume:0,sound?ambientVolume:0,!home&&!epilogue&&overlay!=M::Ending,!epilogue&&(ch==4||ch==8));
+}
+void Window::fx(Effect e)const{if(sound&&audio)audio->trigger(e);}
+int Window::completed()const{return int(std::count_if(progress.begin(),progress.end(),[](auto&e){return e.medals&1;}));}
+int Window::front()const{
+    for(int i=0;i<int(progress.size());i++)if(!(progress[i].medals&1))return i;
+    return int(progress.size())-1;
+}
+int Window::clearedAt(int ch)const{
+    int n=0;for(int i=firstOf(ch),j=0;j<countIn(ch);++j,++i)n+=(progress[i].medals&1);
+    return n;
+}
+int Window::stars()const{
+    int n=0;for(auto &s:progress)for(int j:{1,2,4})n+=!!(s.medals&j);return n;
+}
+int Window::seals()const{
+    int n=0;for(int ch=1;ch<=12;ch++)if(clearedAt(ch)==countIn(ch))++n;return n;
+}
+QString Window::rank()const{
+    int n=seals();
+    return n==12?"夜邮接班人":n>=10?"专线主管":n>=7?"领班邮差":n>=4?"巡回邮差":n>=1?"正式邮差":"见习邮差";
+}
+void Window::notify(const QString& text,int ms){toast=text;toastEnd=clock+ms;update();}
+void Window::setOverlay(M m){
+    overlay=m;popupAt=clock;if(m!=M::None)playing=false;
+    if(editor&&m!=M::Input&&editor->isVisible()){editor->hide();setFocus();}
+    if(m==M::Hint)refStage=0;
+    if(m==M::Help)helpPage=0;
+    down={};dragging=false;hover={};toastEnd=0;hits.clear();
+    syncAudio();update();
+}
+void Window::changeLevel(int m){
+    if(m<0||m>=int(progress.size()))return;
+    mission=m;batch=0;custom.reset();selected=-1;scroll=0;selectedRow=-1;breakLine=-1;undo.clear();redo.clear();
+    otherPapers={};
+    chapterView=level().chapter;enteredAt=clock;
+    if(lab){
+        lastLab=mission;
+        batch=record().chosenSample;
+        if(record().expressCode){
+            auto parcel=makeExpress(level(),record().expressCode);
+            if(parcel.code)custom=std::move(parcel.input);
+            else record().expressCode=0;
+        }else if(record().usingCustom&&!record().data.isEmpty()){
+            Sample s;if(decodeSample(level(),record().data,s).isEmpty())custom=s;
         }
-    });
-    auto* settings = menuBar()->addAction("工具设置…"); connect(settings, &QAction::triggered, this, &Window::configureTools);
-    auto* about = menuBar()->addAction("使用说明"); connect(about, &QAction::triggered, this, [this] {
-        QMessageBox::information(this, "AlgoMotion", "1. 选择语言和示例，或打开代码。\n2. 使用 algomotion 容器；C++ 操作用 AM_STEP 包裹。\n3. 运行后回放，黄色为当前操作，绿色为访问过的节点。\n4. 修改代码会清空旧回放，避免代码位置与结果不一致。\n\n结构值为 32 位整数，索引从 0 开始。每结构最多 128 节点，每次最多 16 个结构。\n滚轮缩放，拖动画布平移。完整接口与限制见 README。\n执行的是本地真实代码，请只运行自己信任的程序。");
-    });
-    auto* runAction = new QAction(this); runAction->setShortcut(Qt::Key_F5); addAction(runAction); connect(runAction, &QAction::triggered, this, &Window::execute);
-    connect(run_, &QPushButton::clicked, this, &Window::execute);
-    connect(cancel_, &QPushButton::clicked, runner_, &Runner::cancel);
-    connect(previous_, &QPushButton::clicked, this, [this] { playback_.stop(); seek(index_ - 1, true); });
-    connect(next_, &QPushButton::clicked, this, [this] { playback_.stop(); seek(index_ + 1, true); });
-    connect(play_, &QPushButton::clicked, this, &Window::togglePlayback);
-    connect(fit, &QPushButton::clicked, canvas_, &Canvas::fitContent);
-    connect(slider_, &QSlider::valueChanged, this, [this](int value) { playback_.stop(); seek(value - 1, false); });
-    connect(speed_, &QComboBox::currentIndexChanged, this, [this] { playback_.setInterval(int(750 / speed_->currentData().toDouble())); });
-    playback_.setInterval(750);
-    connect(&playback_, &QTimer::timeout, this, [this] {
-        if (index_ + 1 >= replay_.count()) { playback_.stop(); updateControls(); }
-        else seek(index_ + 1, true);
-    });
-    connect(editor_, &QPlainTextEdit::textChanged, this, [this] { if (!loading_) invalidate(); });
-    connect(language_, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!confirmDiscard()) { QSignalBlocker block(language_); language_->setCurrentIndex(index == 0 ? 1 : 0); return; }
-        loadExample();
-    });
-    connect(examples_, &QComboBox::activated, this, [this] { if (confirmDiscard()) loadExample(); });
-    connect(runner_, &Runner::status, status_, &QLabel::setText);
-    connect(runner_, &Runner::output, this, [this](const QString& message, bool diagnostic) {
-        auto* output = diagnostic ? diagnostics_ : stdout_;
-        auto cursor = output->textCursor(); cursor.movePosition(QTextCursor::End); cursor.insertText(message); output->setTextCursor(cursor);
-    });
-    connect(runner_, &Runner::finished, this, [this, tabs](const QString& path, bool success, const QString& message) {
-        editor_->setReadOnly(false); language_->setEnabled(true); examples_->setEnabled(true); input_->setReadOnly(false);
-        QString error;
-        if (!path.isEmpty()) replay_.load(path, &error);
-        diagnostics_->appendPlainText(message);
-        if (!error.isEmpty()) diagnostics_->appendPlainText(error);
-        if (!success || !error.isEmpty()) tabs->setCurrentIndex(1);
-        else tabs->setCurrentIndex(0);
-        slider_->setRange(0, replay_.count()); seek(replay_.count() ? 0 : -1, false);
-        updateControls();
-    });
-    loadExample(); updateControls();
+    }else lastCampaign=mission;
+    record().visited=true;resetMachine();setOverlay(M::None);
+    if(!canSave)notify("保存不可用，原存档仍保留在本机。",4200);
+    save();
+}
+void Window::loadMission(int m,bool free,bool cutscene){
+    if(m<0||m>=int(progress.size())||(!free&&m>front()))return;
+    int ch=levels()[m].chapter;
+    bool fresh=!free&&cutscene&&!progress[m].visited&&firstOf(ch)==m;
+    lab=free;changeLevel(m);
+    if(fresh){storyChapter=ch;storyReplay=false;storyIndex=0;setOverlay(M::Story);fx(Effect::Whistle);}
+}
+void Window::openBook(bool free){
+    if(overlay!=M::Book)mapParent=overlay==M::Title?M::Title:M::None;
+    bookTab=free?1:0;
+    chapterView=levels()[free?lastLab:lastCampaign].chapter;
+    setOverlay(M::Book);
+}
+void Window::home(){titlePick=0;setOverlay(M::Title);save();}
+void Window::resumeRoute(){
+    storyReplay=false;resumeAfterLetter=false;
+    // A player may have closed the window on a station's last results slip.
+    // Deliver any pending letters without moving their resume point backwards.
+    for(int ch=1;ch<=12;++ch){
+        if(!(stampsRead&(1<<(ch-1)))&&clearedAt(ch)==countIn(ch)){
+            storyChapter=ch;resumeAfterLetter=true;
+            lab=false;setOverlay(M::Letter);return;
+        }
+    }
+    if(completed()==int(progress.size())&&!seenEnding){storyIndex=0;setOverlay(M::Ending);}
+    else loadMission(progress[lastCampaign].medals&1?front():lastCampaign,false);
+}
+void Window::nextStop(){
+    if(!lab&&mission==int(levels().size())-1&&completed()==int(levels().size())){
+        storyIndex=0;storyReplay=false;setOverlay(M::Ending);return;
+    }
+    if(mission+1>=int(progress.size()))openBook(lab);
+    else loadMission(mission+1,lab);
+}
+void Window::storyAdvance(bool skip){
+    if(overlay==M::Story){
+        if(!skip&&storyIndex==0){++storyIndex;popupAt=clock;fx(Effect::Page);update();return;}
+        if(storyReplay)setOverlay(M::Album);
+        else{setOverlay(M::None);enteredAt=clock;}
+    }else if(overlay==M::Ending){
+        if(!skip&&storyIndex<3){++storyIndex;popupAt=clock;fx(Effect::Page);update();return;}
+        seenEnding=true;save();creditParent=M::Title;setOverlay(M::Credits);
+    }else if(overlay==M::Letter){
+        stampsRead|=1<<(storyChapter-1);save();
+        if(storyReplay)setOverlay(M::Album);
+        else if(resumeAfterLetter)resumeRoute();
+        else nextStop();
+    }
+}
+void Window::dismiss(){
+    switch(overlay){
+    case M::Title:return;
+    case M::None:if(playing){playing=false;return;}setOverlay(M::Pause);break;
+    case M::Book:setOverlay(mapParent);break;
+    case M::Letter:case M::Story:case M::Ending:storyAdvance(true);break;
+    case M::Credits:
+        if(storyReplay)setOverlay(M::Album);else setOverlay(creditParent);
+        break;
+    case M::Help:case M::Options:case M::Album:case M::Badges:setOverlay(originScreen);break;
+    default:setOverlay(M::None);break;
+    }
+}
+void Window::resetMachine() {
+    playing=false;stoppedOnLine=false;resolved=false;duration=0;elapsed=0;
+    state=start(level(),sample());
+    history.clear();verdict={};wrongBatch=-1;failure.clear();
+    toastEnd=0;
+    update();
+}
+void Window::apply(const Script &p,int row) {
+    if(p==script())return;
+    if(undo.size()>=120)undo.erase(undo.begin());
+    undo.push_back({script(),scroll}); redo.clear();breakLine=-1;script()=p;
+    selectedRow=row;
+    resetMachine();seeRow(row);save();fx(Effect::Paper);
+}
+void Window::undoEdit(bool forward) {
+    auto &from=forward?redo:undo;
+    if(from.empty())return;
+    (forward?undo:redo).push_back({script(),scroll});
+    scroll=from.back().top;
+    breakLine=-1;script()=std::move(from.back().code);from.pop_back();selectedRow=-1;
+    resetMachine();seeRow(-1);save();fx(Effect::Paper);
+}
+void Window::switchPaper(int tab){
+    auto& rec=record();
+    if(tab<0||tab>2||tab==rec.active)return;
+    otherPapers[rec.active]={std::move(undo),std::move(redo),scroll,breakLine,selectedRow};
+    rec.active=tab;
+    auto& next=otherPapers[tab];
+    undo=std::move(next.undo);redo=std::move(next.redo);
+    scroll=next.scroll;breakLine=next.breakLine;selectedRow=next.selectedRow;selected=-1;
+    resetMachine();seeRow(-1);
+}
+bool Window::lineParameter(const Hit& hit)const{
+    return hit.action==A::Param&&hit.id>=0&&hit.id<int(script().size())&&def(script()[hit.id].op).arg==Arg::Line;
+}
+int Window::jumpTarget(QPointF pos)const{
+    if(pos.x()<page+11||pos.x()>=page+pageW-11||pos.y()<first-3||pos.y()>=first+pitch*visible-3)return -1;
+    int k=scroll+int((pos.y()-first+3)/pitch);
+    return k>=int(script().size())?-1:k;
+}
+void Window::seeRow(int row) {
+    int maxScroll=qMax(0,int(script().size())+1-visible);
+    if(row>=0) {
+        if(row<scroll)scroll=row;
+        if(row>=scroll+visible-1)scroll=row-visible+2;
+    }
+    scroll=std::clamp(scroll,0,maxScroll);
+}
+int Window::slotAt(double y) const {
+    return std::clamp(scroll+qRound((y-first)/pitch),0,int(script().size()));
+}
+Card Window::newCard(Op op) const {
+    Card c{op};const auto type=def(op).arg;
+    if(type==Arg::Line)c.arg=0;
+    if(type==Arg::Node && !level().fixedCursor()) {
+        c.arg=selected>=0?selected:(op==O::Pick?sample().tree.root:current);
+    }
+    if(type==Arg::Pair||type==Arg::Edge||type==Arg::Link||type==Arg::Run)c.arg=qMax(0,selected);
+    if(type==Arg::Role)c.arg=Gap;
+    return c;
+}
+QString Window::argument(Card c) const {
+    switch (def(c.op).arg) {
+    case Arg::Line: return c.arg<0 || c.arg>=int(script().size()) ? QString("?") : two(c.arg+1);
+    case Arg::Node:return c.arg<0 ? QString("游标") : QString::number(c.arg);
+    case Arg::Edge:return edgeName(sample().graph,c.arg);
+    case Arg::Pair:return QString("%1–%2").arg(c.arg+1).arg(c.arg+2);
+    case Arg::Link:return c.arg==0?"车头":QString::number(c.arg);
+    case Arg::Run:return QString(level().puzzle==P::Topo?"站 %1":level().puzzle==P::Huffman?"树 %1":"段 %1").arg(c.arg+1);
+    case Arg::Role:return roleName(c.arg);
+    default:return {};
+    }
+}
+void Window::announceSample(const QString& fallback){
+    for(int row=0;row<int(script().size());++row){
+        auto msg=argumentIssue(level(),sample(),int(script().size()),script()[row]);
+        if(!msg.isEmpty()){
+            seeRow(row);
+            notify(QString("第 %1 行   ").arg(two(row+1))+msg+"点击红色参数重选。",3900);return;
+        }
+    }
+    notify(fallback,2000);
+}
+void Window::addCard(Op op,int at) {
+    if(int(script().size())>=maxLines){notify("一张程序单最多写 48 行。");return;}
+    Script p=script();Card c=newCard(op);
+    insertCard(p,at,c);
+    apply(p,at);selectedRow=-1;
+    auto kind=def(op).arg;
+    if(kind==Arg::Role||((kind==Arg::Edge||kind==Arg::Pair||kind==Arg::Link||kind==Arg::Run||op==O::Pick)&&selected<0))
+        editArg(at);
+}
+void Window::remove(int row) {
+    Script p=script();removeCard(p,row);apply(p,qMin(row,int(p.size())-1));selectedRow=-1;
+}
+void Window::editArg(int row){
+    if(row<0 || row>=int(script().size())) return;
+    auto a=def(script()[row].op).arg;
+    if(a==Arg::None || (a==Arg::Node && level().fixedCursor()))return;
+    targetRow=row;argPage=0;
+    if(a==Arg::Line)argPage=std::clamp(script()[row].arg,0,int(script().size())-1)/16;
+    setOverlay(M::Argument);
+}
+void Window::chooseArg(int arg){
+    if(targetRow>=0 && targetRow<int(script().size())){
+        auto p=script();p[targetRow].arg=arg;apply(p,targetRow);selectedRow=-1;
+    }
+    setOverlay(M::None);
+}
+double Window::mix() const {return duration>0 ? clamp(elapsed/duration) : 1;}
+
+QPointF Window::local(const QPointF &pos) const{
+    qreal k=qMin(width()/double(W),height()/double(H));
+    return (pos-V(width()*.5,height()*.5))/k+V(W*.5,H*.5);
+}
+Hit Window::hit(QPointF pos) const{
+    for(auto it=hits.rbegin();it!=hits.rend();++it)if(it->box.contains(pos))return *it;
+    return {};
+}
+bool Window::hot(Action a,int i) const{return hover.action==a && hover.id==i && !dragging;}
+bool Window::pressed(Action a,int i) const{return hot(a,i) && down.action==a && down.id==i;}
+void Window::add(Action a,const QRectF &r,int id,const QString &tip) {
+    if(a==A::None)return;
+    hits.push_back({a,id,r,tip});
+}
+void Window::tick(){
+    clock=timer.elapsed();
+    qint64 delta=std::clamp<qint64>(clock-lastTick,0,120);
+    lastTick=clock;
+    pulse(delta);
+}
+void Window::pulse(qint64 delta){
+    if(dragging && clock-lastScroll>175 && mouse.x()>=page) {
+        int n=scroll;
+        if(mouse.y()<first+25)--n;
+        if(mouse.y()>first+pitch*visible-30)++n;
+        scroll=std::clamp(n,0,qMax(0,int(script().size())+1-visible));
+        dragSlot=slotAt(mouse.y());
+        lastScroll=clock;
+    }
+    if(overlay==M::None && !dragging){
+        elapsed+=delta*speeds[rate];
+        if(elapsed>=duration && !resolved && state.ended)evaluate();
+        else if(playing && (duration==0 || elapsed>=duration)){
+            if(breakLine==state.pc&&!stoppedOnLine){
+                playing=false;stoppedOnLine=true;seeRow(breakLine);fx(Effect::Brake);
+                notify("断点   已停在第 "+two(breakLine+1)+" 行前");
+            }else doStep();
+        }
+    }
+    bool inMotion=playing || dragging || (overlay==M::None && duration>0 && elapsed<=duration+150) ||
+        (overlay==M::Done && clock-popupAt<660);
+    // Keep the changing scene responsive without redrawing a stationary desk at 30 fps.
+    int deadline=inMotion?0:!isActiveWindow()?240:reduceMotion?160:32;
+    if(!isMinimized() && isVisible() && clock-lastDraw>=deadline){lastDraw=clock;update();}
+}
+void Window::doStep(){
+    if(script().empty()){notify("点一下指令，或拖到右边开始写程序。");playing=false;return;}
+    if(state.ended){if(!resolved){evaluate();return;}resetMachine();}
+    stoppedOnLine=false;
+    if(state.steps==0)selected=-1;
+    history.push_back(state);
+    advance(level(),sample(),script(),state);
+    if(int(history.size())>state.steps)history.pop_back();
+    elapsed=0;duration=510;
+    if(state.last>=0){
+        const auto op=script()[state.last].op;
+        if(def(op).arg==Arg::Line)duration=365;
+        if(op==O::In || op==O::Out || op==O::ReadA || op==O::ReadB || op==O::ReadC)duration=735;
+        if(op==O::RotateL || op==O::RotateR || op==O::TurnParent || op==O::TurnSibling)duration=1000;
+        if(op==O::Out || op==O::Add || op==O::AddPicked)fx(Effect::Post);
+        else if(op==O::In || op==O::ReadA || op==O::ReadB || op==O::ReadC || op==O::Pop)fx(Effect::Paper);
+        else if(op==O::Red||op==O::Black||op==O::PaintDark||op==O::PaintLight||op==O::Yes||op==O::No)fx(Effect::Ink);
+        else if(def(op).arg!=Arg::Line)fx(Effect::Tap);
+    }
+    if(state.ended) {playing=false;duration=qMax(695,duration);}
+    selectedRow=-1;seeRow(state.last);update();
+}
+void Window::goBack(){
+    playing=false;
+    if(history.empty())return;
+    state=history.back();history.pop_back();resolved=false;duration=0;elapsed=0;
+    stoppedOnLine=false;verdict={};wrongBatch=-1;failure.clear();seeRow(state.last);fx(Effect::Tap);update();
+}
+void Window::togglePlay(){
+    if(script().empty()){notify("从中间的指令盒取一张卡开始吧。");return;}
+    if(playing){playing=false;update();return;}
+    if(state.ended){if(!resolved){evaluate();return;}resetMachine();}
+    playing=true;selectedRow=-1;
+    if(duration==0||elapsed>=duration||stoppedOnLine){
+        if(breakLine==state.pc&&!stoppedOnLine){playing=false;stoppedOnLine=true;seeRow(breakLine);notify("已到断点，再运行即可越过。");}
+        else doStep();
+    }
 }
 
-bool Window::confirmDiscard() {
-    if (runner_->busy()) return false;
-    if (!editor_->document()->isModified()) return true;
-    auto answer = QMessageBox::question(this, "代码尚未保存", "是否保存当前代码？", QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-    return answer == QMessageBox::Discard || (answer == QMessageBox::Save && saveCode());
+void Window::fastForward(){
+    if(script().empty()){notify("请先放入指令。");return;}
+    if(state.ended&&resolved)resetMachine();
+    playing=false;
+    while(!state.ended){history.push_back(state);advance(level(),sample(),script(),state);}
+    if(int(history.size())>state.steps)history.pop_back();
+    elapsed=duration=0;seeRow(state.last);evaluate();update();
 }
-void Window::loadExample() {
-    auto language = language_->currentData().toString();
-    const auto example = examples_->currentData().toString();
-    // Some examples exist for one language only; say so instead of failing to
-    // open a file that was never there.
-    if (language != "cpp" && example.startsWith("stl/")) {
-        status_->setText("该示例只提供 C++ 版本：请先切换到 C++17。");
+void Window::evaluate(){
+    playing=false;resolved=true;
+    QString err=judge(level(),sample(),state);
+    if(err.isEmpty()){
+        if(lab){verdict.passed=true;verdict.checked=1;}
+        else{
+            verdict=verify(level(),script());
+            if(!verdict.passed){err=verdict.reason;wrongBatch=verdict.index;}
+        }
+    }
+    if(!err.isEmpty()){
+        failure=err;fx(Effect::Error);setOverlay(M::Failed);return;
+    }
+    newRank=firstClear=specialUnlock=false;starNow=0;
+    if(orderId()){
+        int earlier=expressStations();
+        record().delivered=orderId();
+        specialUnlock=earlier<12&&expressStations()==12;
+        save();
+    }
+    if(!lab){
+        auto& rec=record();auto formerRank=rank();
+        const auto firstRun=simulate(level(),level().samples.front(),script());
+        int n=int(script().size()),cost=workScore(level(),firstRun);
+        starNow=1|(n<=level().parLines?2:0)|(cost<=level().parWork?4:0);
+        firstClear=!(rec.medals&1);rec.medals|=starNow;
+        if(!rec.lines||rec.lines>n)rec.lines=n;
+        if(!rec.time||rec.time>firstRun.steps)rec.time=firstRun.steps;
+        if(rec.cost<0||cost<rec.cost)rec.cost=cost;
+        newRank=formerRank!=rank();
+        if(firstClear&&seals()==1&&clearedAt(level().chapter)==countIn(level().chapter)&&souvenir<0)souvenir=level().chapter-1;
+        save();
+    }
+    fx(Effect::Win);setOverlay(M::Done);
+}
+QString Window::workName()const{return post::metric(level());}
+QString Window::goalText()const{return targetOf(level(),sample());}
+QString Window::speech()const{
+    if(!failure.isEmpty())return failure;
+    if(resolved&&verdict.passed)return lab?"这组数据通过了。":"全部验收通过。";
+    if(stoppedOnLine)return "停在第 "+two(breakLine+1)+" 行之前";
+    if(state.steps&&!state.message.isEmpty())return state.message;
+    if(level().puzzle==P::Delivery){
+        if(script().empty())return "先拿一张「收信」，再放「寄出」。";
+        if(script()==level().starter)return prompt(level().puzzle);
+        if(script().size()==1)return "把「寄出」接在收信后面。";
+        return "拉下运行开关试试看。";
+    }
+    return prompt(level().puzzle);
+}
+void Window::showEditor(){
+    if(!lab)return;
+    setOverlay(M::Input);editor->setPlainText(sampleText(level(),sample()));
+    placeEditor();editor->show();editor->setFocus();validateEditor();
+}
+void Window::validateEditor(){
+    if(overlay!=M::Input)return;
+    Sample test;editError=decodeSample(level(),editor->toPlainText(),test);update();
+}
+void Window::placeEditor(){
+    if(!editor)return;
+    double k=qMin(width()/double(W),height()/double(H));
+    auto pos=V(width()/2.,height()/2.)+V(523-800,330-450)*k;
+    editor->setGeometry(qRound(pos.x()),qRound(pos.y()),qRound(554*k),qRound(282*k));
+    editor->setFont(paint::font(qMax(14,qRound(23*k)),true,2));
+}
+void Window::resizeEvent(QResizeEvent* e){placeEditor();QWidget::resizeEvent(e);}
+bool Window::eventFilter(QObject* obj,QEvent* e){
+    if(obj==editor&&e->type()==QEvent::KeyPress){
+        auto key=static_cast<QKeyEvent*>(e);
+        if(key->key()==Qt::Key_Escape){dismiss();return true;}
+        if((key->key()==Qt::Key_Enter||key->key()==Qt::Key_Return)&&key->modifiers()&Qt::ControlModifier){
+            activate({A::InputUse,0,{},{}});return true;
+        }
+    }
+    return QWidget::eventFilter(obj,e);
+}
+void Window::activate(const Hit& h){
+    const int id=h.id;
+    switch(h.action){
+    case A::Title:home();break;
+    case A::Quit:save();close();return;
+    case A::Start:resumeRoute();break;
+    case A::Compare:comparePrograms();return;
+    case A::TrialCase:studyTrial(id%3,id/3);return;
+    case A::TrialFocus:studyTrial(id,trials.at(id).focus());return;
+    case A::Log:openLog();break;
+    case A::SeekStep:seekHistory(id);return;
+    case A::Packet:if(lab)showPacket();break;
+    case A::PacketDigit:packetDial=id;break;
+    case A::PacketChange:packetDial=id/2;turnDial(id%2?-1:1,true);break;
+    case A::PacketRecall:previewPacket(record().delivered);packetDial=0;break;
+    case A::PacketRoll:{
+        int next=QRandomGenerator::global()->bounded(1,10000);
+        if(next==packetPreview.code)next=next%9999+1;
+        previewPacket(next);packetDial=0;break;
+    }
+    case A::PacketLoad:signPacket();return;
+    case A::Proof:case A::ProofExtreme:openProof();break;
+    case A::ProofSlot:proofSlot=id;break;
+    case A::ProofChange:proofSlot=id/2;changeProof(id%2?1:-1);break;
+    case A::ProofLeaf:
+        proofPath[proofSlot]=id;proofSlot=1-proofSlot;break;
+    case A::Book:openBook(overlay==M::Title?false:lab);break;
+    case A::ToLab:
+        if(overlay==M::Title||overlay==M::Pause)openBook(true);
+        else{
+            auto p=script();int m=mission;bool fresh=!bench.at(m).visited;loadMission(m,true,false);
+            if(fresh&&script()==level().starter&&p!=script()&&!p.empty())apply(p);
+            showEditor();
+        }
+        break;
+    case A::Badge:originScreen=overlay;setOverlay(M::Badges);break;
+    case A::Options:originScreen=overlay;setOverlay(M::Options);break;
+    case A::Guide:originScreen=overlay;setOverlay(M::Help);break;
+    case A::Album:originScreen=overlay;chapterView=std::clamp(seals(),1,12);setOverlay(M::Album);break;
+    case A::Credit:storyReplay=false;creditParent=overlay;setOverlay(M::Credits);break;
+    case A::Revisit:
+        storyChapter=chapterView;storyReplay=true;storyIndex=0;
+        setOverlay(id==0?M::Story:id==1?M::Letter:M::Ending);break;
+    case A::Postcard:chapterView=id;break;
+    case A::Outfit:
+        if(earned(id)){wear(id);save();fx(Effect::Paper);update();return;}
+        notify("领到对应职级后即可换装。");break;
+    case A::Charm:
+        if(id>=0&&id<12&&clearedAt(id+1)==countIn(id+1)){
+            souvenir=souvenir==id?-1:id;save();fx(Effect::Ink);update();return;
+        }
+        notify("在这一站完成全部委托，就可以收到纪念物。");break;
+    case A::Forward:case A::Skip:storyAdvance(h.action==A::Skip);break;
+    case A::Station:chapterView=id;fx(Effect::Page);update();return;
+    case A::NextStop:chapterView=std::clamp(chapterView+id,1,12);break;
+    case A::ManualPage:helpPage=id;break;
+    case A::Preference:
+        if(id==0)reduceMotion=!reduceMotion;
+        if(id==1){traditionalFont=!traditionalFont;systemType=traditionalFont;}
+        if(id==2)autoPause=!autoPause;
+        save();break;
+    case A::Volume:{
+        int* amount=id/11==0?&musicVolume:id/11==1?&effectsVolume:&ambientVolume;
+        *amount=id%11;if(*amount>0)sound=true;
+        syncAudio();save();break;
+    }
+    case A::Sound:sound=!sound;syncAudio();save();break;
+    case A::Full:
+        if(isFullScreen()){showNormal();fullScreenChoice=false;}
+        else{showFullScreen();fullScreenChoice=true;}
+        save();break;
+    case A::SampleList:argPage=batch/20;setOverlay(M::Samples);break;
+    case A::Sample:case A::ChooseSample:
+        if(h.action==A::ChooseSample)batch=std::clamp(id,0,int(level().samples.size())-1);
+        else batch=custom?0:(batch+1)%int(level().samples.size());
+        custom.reset();if(lab){record().usingCustom=false;record().expressCode=0;record().chosenSample=batch;save();}
+        selected=selectedRow=-1;resetMachine();setOverlay(M::None);announceSample("已装入样例 "+QString::number(batch+1)+"，程序不变。");break;
+    case A::Undo:undoEdit(false);return;
+    case A::Redo:undoEdit(true);return;
+    case A::Reset:resetMachine();selected=-1;scroll=0;break;
+    case A::Back:goBack();return;
+    case A::Play:togglePlay();return;
+    case A::Step:playing=false;doStep();return;
+    case A::Fast:fastForward();return;
+    case A::Speed:rate=(rate+1)%5;save();break;
+    case A::Hint:case A::Courier:setOverlay(M::Hint);break;
+    case A::Reveal:refStage=id;break;
+    case A::Clear:setOverlay(M::Clear);break;
+    case A::Tab:
+        switchPaper(id);save();break;
+    case A::Copy:{
+        auto p=script();int dst=(record().active+1)%3;
+        if(!record().scripts[dst].empty()&&record().scripts[(dst+1)%3].empty())dst=(dst+1)%3;
+        if(p.empty()){notify("当前程序还是空白的。");break;}
+        if(!record().scripts[dst].empty()){notify("另两份程序已有内容。请先清空一个位置。");break;}
+        switchPaper(dst);apply(p);scroll=0;notify("已复制到程序 "+QString(QChar('A'+dst)));
+        break;
+    }
+    case A::Breakpoint:
+        breakLine=breakLine==id?-1:id;stoppedOnLine=false;
+        notify(breakLine<0?"断点已移除":"将在第 "+two(id+1)+" 行之前暂停。",1350);break;
+    case A::Add:addCard(Op(id),int(script().size()));return;
+    case A::Row:playing=false;selectedRow=selectedRow==id?-1:id;break;
+    case A::Param:editArg(id);break;
+    case A::Delete:remove(id);return;
+    case A::Drop:notify("点击中间的指令，或把它拖到这里。");break;
+    case A::Node:case A::Pair:case A::Edge:{
+        selected=selected==id?-1:id;
+        Arg type=h.action==A::Node?Arg::Node:h.action==A::Pair?Arg::Pair:Arg::Edge;
+        if(level().puzzle==P::Splice)type=Arg::Link;
+        if(level().puzzle==P::Runs||level().puzzle==P::Topo||level().puzzle==P::Huffman)type=Arg::Run;
+        if(selected>=0&&selectedRow>=0&&selectedRow<int(script().size())&&def(script()[selectedRow].op).arg==type
+           &&!level().fixedCursor()&&!playing&&!state.steps){
+            auto p=script();p[selectedRow].arg=selected;apply(p,selectedRow);selectedRow=-1;
+        }
+        break;
+    }
+    case A::Close:dismiss();break;
+    case A::Choose:loadMission(id,bookTab==1);break;
+    case A::Next:
+        if(!lab&&mission==firstOf(level().chapter)+countIn(level().chapter)-1&&!(stampsRead&(1<<(level().chapter-1)))){
+            storyChapter=level().chapter;storyReplay=false;setOverlay(M::Letter);
+        }else nextStop();
+        break;
+    case A::Answer:
+        setOverlay(M::None);apply(sampleAnswer());resetMachine();scroll=0;selected=-1;
+        notify(lab&&custom&&!orderId()?"已载入标准样例的解法。自拟数据可能需要调整。":"参考程序已放入，可以单步查看，也可以撤销。");
+        break;
+    case A::Restore:setOverlay(M::None);apply(level().starter);resetMachine();selected=-1;scroll=0;break;
+    case A::Blank:setOverlay(M::None);apply({});selected=-1;scroll=0;break;
+    case A::Option:chooseArg(id);break;
+    case A::PrevPage:argPage=std::max(0,argPage-1);break;
+    case A::NextPage:
+        if(overlay==M::Compare)argPage=std::min(argPage+1,(trialCount()-1)/8);
+        else ++argPage;
+        break;
+    case A::Inspect:
+        if(wrongBatch>=0){batch=wrongBatch;custom.reset();}
+        selected=-1;resetMachine();setOverlay(M::None);break;
+    case A::Continue:setOverlay(M::None);break;
+    case A::ScrollUp:scroll=qMax(0,scroll-3);break;
+    case A::ScrollDown:scroll=qMin(scroll+3,qMax(0,int(script().size())+1-visible));break;
+    case A::Retry:setOverlay(M::None);resetMachine();break;
+    case A::SwitchTab:bookTab=id;break;
+    case A::Lab:showEditor();break;
+    case A::InputReset:editor->setPlainText(sampleText(level(),level().samples.at(batch)));editor->setFocus();break;
+    case A::ExampleData:{
+        Sample test;if(!lab||!decodeSample(level(),record().data,test).isEmpty())break;
+        record().usingCustom=true;record().expressCode=0;custom=std::move(test);selected=selectedRow=-1;
+        resetMachine();setOverlay(M::None);save();announceSample("上次自拟的数据已恢复。");break;
+    }
+    case A::InputUse:{
+        Sample exam;editError=decodeSample(level(),editor->toPlainText(),exam);if(!editError.isEmpty())break;
+        custom=std::move(exam);record().usingCustom=true;record().expressCode=0;record().data=sampleText(level(),sample());selected=-1;selectedRow=-1;
+        resetMachine();setOverlay(M::None);save();announceSample("自拟数据已保存，只验收这一组。");break;
+    }
+    case A::BackMenu:setOverlay(M::Pause);break;
+    default:break;
+    }
+    fx(Effect::Tap);update();
+}
+void Window::mouseMoveEvent(QMouseEvent *e){
+    mouse=local(e->position());
+    Hit now=hit(mouse);
+    if(!(now==hover)){hover=now;hoverAt=clock;
+        if(overlay==M::Title&&now&&now.action!=A::Badge&&now.id>=0&&now.id<6)titlePick=now.id;
+    }
+    if((down.action==A::Row || down.action==A::Add || lineParameter(down)) && (mouse-origin).manhattanLength()>6){
+        if(!dragging){playing=false;dragging=true;lastScroll=clock;dragScrollStart=scroll;}
+        dragSlot=slotAt(mouse.y());
+    }
+    setCursor(dragging ? (lineParameter(down)?Qt::CrossCursor:Qt::ClosedHandCursor) : now ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    update();
+}
+void Window::mousePressEvent(QMouseEvent *e){
+    mouse=local(e->position());hoverAt=clock;
+    const auto h=hit(mouse);
+    if(e->button()==Qt::RightButton&&dragging){
+        dragging=false;down={};scroll=dragScrollStart;setCursor(Qt::ArrowCursor);update();return;
+    }
+    if(e->button()==Qt::RightButton && overlay==M::None) {
+        if(h.action==A::Row || h.action==A::Param)remove(h.id);
+        else{selectedRow=-1;selected=-1;}
         return;
     }
-    if (language == "cpp" && example.startsWith("auto/")) {
-        status_->setText("该示例只提供 Python 版本：自动推断模式下运行。");
+    if(e->button()!=Qt::LeftButton)return;
+    down=hover=h;origin=mouse;
+    if(!h && overlay==M::None)selectedRow=-1;
+    if(h.action==A::Row || h.action==A::Add || h.action==A::Param)playing=false;
+    update();
+}
+void Window::mouseReleaseEvent(QMouseEvent *e){
+    if(e->button()!=Qt::LeftButton)return;
+    mouse=local(e->position());Hit before=down;down={};
+    if(dragging){
+        dragging=false;setCursor(Qt::ArrowCursor);
+        bool inList=mouse.x()>=page-8 && mouse.x()<=page+pageW+10 && mouse.y()>first-54 && mouse.y()<H;
+        int at=slotAt(mouse.y());
+        if(lineParameter(before)){
+            int target=jumpTarget(mouse);
+            if(target<0)scroll=dragScrollStart;
+            else{
+                Script next=script();next[before.id].arg=target;
+                apply(next,target);selectedRow=-1;seeRow(target);
+                notify(QString("第 %1 行   →   第 %2 行").arg(two(before.id+1),two(target+1)),1100);
+            }
+        }else if(inList && before.action==A::Add)addCard(Op(before.id),at);
+        else if(inList && before.action==A::Row){
+            int to=at-(at>before.id?1:0);
+            Script p=script();moveCard(p,before.id,to);apply(p,to);selectedRow=-1;
+        } else if(before.action==A::Row && mouse.x()>=shelf-4 && mouse.x()<=shelf+shelfW+4 && mouse.y()>90)remove(before.id);
+        hover={};dragSlot=-1;
+    }else if(before && before==hit(mouse)){
+        if(lineParameter(before)&&(e->modifiers()&Qt::ControlModifier)&&script()[before.id].arg>=0&&script()[before.id].arg<int(script().size())){
+            selectedRow=script()[before.id].arg;seeRow(selectedRow);fx(Effect::Page);
+        }else activate(before);
+    }
+    hoverAt=clock;update();
+}
+
+void Window::wheelEvent(QWheelEvent* e){
+    int delta=e->angleDelta().y();if(!delta)delta=e->pixelDelta().y();
+    if(!delta)return;
+    if(overlay==M::Book||overlay==M::Album)chapterView=std::clamp(chapterView+(delta<0?1:-1),1,12);
+    else if(overlay==M::Compare)argPage=std::clamp(argPage+(delta<0?1:-1),0,(trialCount()-1)/8);
+    else if(overlay==M::Log)argPage=std::clamp(argPage+(delta<0?1:-1),0,std::max(0,(state.steps-1)/8));
+    else if(overlay==M::Samples)argPage=std::clamp(argPage+(delta<0?1:-1),0,(int(level().samples.size())-1)/20);
+    else if(overlay==M::None&&local(e->position()).x()>=page)scroll=std::clamp(scroll+(delta>0?-2:2),0,qMax(0,int(script().size())+1-visible));
+    hover={};update();
+}
+void Window::leaveEvent(QEvent*){
+    hover={};if(!dragging)mouse=V(-200,-200);update();
+}
+void Window::focusOutEvent(QFocusEvent*e){
+    if(dragging)scroll=dragScrollStart;
+    down={};dragging=false;if(autoPause)playing=false;hover={};setCursor(Qt::ArrowCursor);QWidget::focusOutEvent(e);
+}
+void Window::keyPressEvent(QKeyEvent *e){
+    int k=e->key();bool ctrl=e->modifiers()&Qt::ControlModifier,enter=k==Qt::Key_Return||k==Qt::Key_Enter;
+    auto key=[&](A action,int id=0){activate({action,id,{},{}});};
+    if(k==Qt::Key_F11){key(A::Full);return;}
+    if(k==Qt::Key_F6&&!dragging&&!e->isAutoRepeat()){
+        if(overlay==M::Compare)key(A::Close);
+        else if(overlay==M::None)key(A::Compare);
         return;
     }
-    QFile file(exampleDir_ + "/" + example + (language == "cpp" ? ".cpp" : ".py"));
-    if (!file.open(QIODevice::ReadOnly)) { status_->setText("示例文件未找到：" + file.fileName()); return; }
-    loading_ = true; editor_->setLanguage(language); editor_->setPlainText(QString::fromUtf8(file.readAll()));
-    editor_->document()->setModified(false); currentFile_.clear(); loading_ = false; invalidate();
-}
-void Window::invalidate() {
-    playback_.stop(); replay_.clear(); index_ = -1; editor_->setExecutionLine(0);
-    { QSignalBlocker block(slider_); slider_->setRange(0, 0); }
-    canvas_->showWorld({}, false); inspector_->clear(); operation_->setText("运行当前代码后生成新回放。"); updateControls();
-}
-void Window::execute() {
-    if (runner_->busy()) return;
-    invalidate(); stdout_->clear(); diagnostics_->clear();
-    editor_->setReadOnly(true); language_->setEnabled(false); examples_->setEnabled(false); input_->setReadOnly(true);
-    runner_->run(language_->currentData().toString(), editor_->toPlainText(), input_->toPlainText().toUtf8(), tools_);
-    updateControls();
-}
-void Window::seek(int index, bool animate) {
-    index_ = qBound(-1, index, replay_.count() - 1);
-    auto world = replay_.at(index_); auto event = world.event;
-    canvas_->showWorld(world, animate, int(280 / speed_->currentData().toDouble()));
-    editor_->setExecutionLine(event.value("source").toObject().value("line").toInt());
-    { QSignalBlocker block(slider_); slider_->setValue(index_ + 1); }
-    QString op = event.value("kind") == "watch" ? "watch" : event.value("op").toString();
-    QString detail;
-    if (event.value("kind") == "watch") detail = event.value("name").toString();
-    else {
-        auto info = event.value("detail").toObject();
-        if (info.contains("moved")) detail += QString(" · 搬移 %1 个已有元素").arg(info.value("moved").toInt());
-        if (info.contains("traversed")) detail += QString(" · 按索引定位 %1").arg(info.value("traversed").toInt());
-        if (info.contains("old_capacity")) {
-            int oldCapacity = info.value("old_capacity").toInt();
-            int capacity = event.value("state").toObject().value("capacity").toInt();
-            if (oldCapacity != capacity) detail += QString(" · 扩容 %1 → %2").arg(oldCapacity).arg(capacity);
+    if(overlay==M::Compare){
+        if(k==Qt::Key_Left||k==Qt::Key_Right||k==Qt::Key_Home||k==Qt::Key_End){
+            int last=(trialCount()-1)/8;
+            argPage=k==Qt::Key_Home?0:k==Qt::Key_End?last:std::clamp(argPage+(k==Qt::Key_Left?-1:1),0,last);
+            hover={};update();return;
+        }
+        if(k>=Qt::Key_A&&k<=Qt::Key_C&&!ctrl){key(A::TrialFocus,k-Qt::Key_A);return;}
+    }
+    if(overlay==M::Packet){
+        if(enter){if(packetPreview.code)key(A::PacketLoad);return;}
+        if(k==Qt::Key_Left||k==Qt::Key_Right||k==Qt::Key_Tab){
+            key(A::PacketDigit,(packetDial+(k==Qt::Key_Left?3:1))%4);return;
+        }
+        if(k==Qt::Key_Up||k==Qt::Key_Down){key(A::PacketChange,2*packetDial+int(k==Qt::Key_Down));return;}
+        if(k==Qt::Key_Backspace){packetDial=(packetDial+3)%4;turnDial(0);update();return;}
+        if(k>=Qt::Key_0&&k<=Qt::Key_9){
+            turnDial(k-Qt::Key_0);packetDial=(packetDial+1)%4;fx(Effect::Tap);update();return;
+        }
+        if(k==Qt::Key_G&&!ctrl){key(A::PacketRoll);return;}
+    }
+    if(k==Qt::Key_V&&!ctrl&&!dragging&&!e->isAutoRepeat()&&level().rb()){
+        if(overlay==M::Proof)key(A::Close);
+        else if(overlay==M::None)key(A::Proof);
+        return;
+    }
+    if(overlay==M::Proof){
+        if(k==Qt::Key_Tab){key(A::ProofSlot,1-proofSlot);return;}
+        if(k==Qt::Key_Left||k==Qt::Key_Right){
+            key(A::ProofChange,proofSlot*2+int(k==Qt::Key_Right));return;
         }
     }
-    operation_->setText(index_ < 0 ? "初始状态 · 尚未应用任何事件。" : QString("#%1  %2  %3%4").arg(index_ + 1).arg(operationText(op), event.value("structure").toString(), detail));
-    updateInspector(world); updateControls();
-}
-void Window::updateControls() {
-    bool busy = runner_ && runner_->busy();
-    run_->setEnabled(!busy); cancel_->setEnabled(busy);
-    previous_->setEnabled(!busy && index_ >= 0); next_->setEnabled(!busy && index_ + 1 < replay_.count());
-    play_->setEnabled(!busy && replay_.count() > 0); slider_->setEnabled(!busy && replay_.count() > 0);
-    play_->setText(playback_.isActive() ? "暂停" : "播放"); stepLabel_->setText(QString("%1 / %2").arg(index_ + 1).arg(replay_.count()));
-}
-void Window::togglePlayback() {
-    if (playback_.isActive()) playback_.stop();
-    else { if (index_ + 1 >= replay_.count()) seek(-1, false); playback_.start(); }
-    updateControls();
-}
-void Window::updateInspector(const World& world) {
-    inspector_->clear();
-    auto* variables = new QTreeWidgetItem(inspector_, {"观察变量", QString::number(world.variables.size())});
-    for (auto it = world.variables.begin(); it != world.variables.end(); ++it) {
-        QString value = it->isBool() ? (it->toBool() ? "true" : "false") : it->isString() ? it->toString() : QString::number(it->toInt());
-        new QTreeWidgetItem(variables, {it.key(), value});
+    if(k==Qt::Key_T&&!ctrl&&!dragging&&!e->isAutoRepeat()){
+        if(overlay==M::Log)key(A::Close);
+        else if(overlay==M::None)key(A::Log);
+        return;
     }
-    for (auto it = world.structures.begin(); it != world.structures.end(); ++it) {
-        auto s = it.value();
-        auto* item = new QTreeWidgetItem(inspector_, {s.value("name").toString(), structureText(s.value("type").toString())});
-        new QTreeWidgetItem(item, {"节点数", QString::number(s.value("nodes").toArray().size())});
-        for (const auto& field : {"capacity", "head", "tail"}) if (s.contains(field)) new QTreeWidgetItem(item, {field, QString::number(s.value(field).toInt())});
-        if (!world.visits.value(it.key()).isEmpty()) {
-            auto* visits = new QTreeWidgetItem(item, {"访问记录", world.visits.value(it.key()).join(" → ")});
-            visits->setToolTip(1, world.visits.value(it.key()).join(" → "));
+    if(overlay==M::Log&&(k==Qt::Key_Left||k==Qt::Key_Right)){
+        argPage=std::clamp(argPage+(k==Qt::Key_Left?-1:1),0,std::max(0,(state.steps-1)/8));
+        hover={};update();return;
+    }
+    if(k==Qt::Key_I&&!ctrl&&!dragging){
+        if(overlay==M::Badges)key(A::Close);
+        else if(overlay==M::Title||overlay==M::None)key(A::Badge);
+        return;
+    }
+    if(k==Qt::Key_Escape){
+        if(dragging){dragging=false;down={};scroll=dragScrollStart;setCursor(Qt::ArrowCursor);}
+        else if(overlay==M::None&&!playing&&(selected>=0||selectedRow>=0))selectedRow=selected=-1;
+        else dismiss();
+        update();return;
+    }
+    if(overlay==M::Title){
+        if(k==Qt::Key_Up||k==Qt::Key_Down){titlePick=(titlePick+(k==Qt::Key_Up?5:1))%6;hover={};fx(Effect::Tap);}
+        if(enter||k==Qt::Key_Space){
+            constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit};key(items[titlePick],titlePick);
         }
-        auto* nodes = new QTreeWidgetItem(item, {"节点身份", "id ≠ value"});
-        for (auto n : s.value("nodes").toArray()) {
-            auto node = n.toObject(); new QTreeWidgetItem(nodes, {node.value("id").toString(), QString::number(node.value("value").toInt())});
-        }
-        item->setExpanded(true);
+        update();return;
     }
-    variables->setExpanded(true);
-}
-
-void Window::openCode() {
-    if (!confirmDiscard()) return;
-    auto path = QFileDialog::getOpenFileName(this, "打开代码", root_, "代码 (*.py *.cpp);;所有文件 (*)");
-    if (path.isEmpty()) return;
-    QFile file(path); if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "打开失败", file.errorString()); return; }
-    if (file.size() > 1024 * 1024) { QMessageBox::warning(this, "文件过大", "编辑器接受最大 1 MiB 的单文件源码。"); return; }
-    QSignalBlocker block(language_); language_->setCurrentIndex(path.endsWith(".py", Qt::CaseInsensitive) ? 0 : 1);
-    loading_ = true; editor_->setLanguage(language_->currentData().toString()); editor_->setPlainText(QString::fromUtf8(file.readAll()));
-    loading_ = false; editor_->document()->setModified(false); currentFile_ = path; invalidate();
-}
-bool Window::saveCode() {
-    if (runner_->busy()) return false;
-    auto path = currentFile_;
-    if (path.isEmpty()) path = QFileDialog::getSaveFileName(this, "保存代码", root_ + (language_->currentData() == "cpp" ? "/program.cpp" : "/program.py"), "代码 (*.py *.cpp)");
-    if (path.isEmpty()) return false;
-    QFile file(path); if (!file.open(QIODevice::WriteOnly) || file.write(editor_->toPlainText().toUtf8()) < 0) {
-        QMessageBox::warning(this, "保存失败", file.errorString()); return false;
+    if(overlay==M::Story||overlay==M::Letter||overlay==M::Ending){
+        if(enter||k==Qt::Key_Space||k==Qt::Key_Right)key(A::Forward);
+        return;
     }
-    currentFile_ = path; editor_->document()->setModified(false); status_->setText("已保存：" + path); return true;
+    if(overlay==M::Book||overlay==M::Album){
+        if(k==Qt::Key_Left||k==Qt::Key_Right)key(A::NextStop,k==Qt::Key_Left?-1:1);
+        if(overlay==M::Book&&k==Qt::Key_Tab)key(A::SwitchTab,1-bookTab);
+        if(overlay==M::Book&&k>=Qt::Key_1&&k<Qt::Key_1+countIn(chapterView))key(A::Choose,firstOf(chapterView)+k-Qt::Key_1);
+        if(overlay==M::Book&&enter)key(A::Choose,std::clamp(front(),firstOf(chapterView),firstOf(chapterView)+countIn(chapterView)-1));
+        return;
+    }
+    if(overlay==M::Done&&enter){key(A::Next);return;}
+    if(overlay==M::Failed&&enter){key(wrongBatch>=0?A::Inspect:A::Retry);return;}
+    if(overlay==M::Argument&&k>=Qt::Key_1&&k<=Qt::Key_9){
+        int index=k-Qt::Key_1;for(auto& h:hits)if(h.action==A::Option&&index--==0){key(A::Option,h.id);return;}
+    }
+    if(overlay!=M::None||dragging)return;
+    if(e->isAutoRepeat()&&k!=Qt::Key_Left&&k!=Qt::Key_Right&&k!=Qt::Key_Up&&k!=Qt::Key_Down)return;
+    if(ctrl&&k==Qt::Key_Z)undoEdit(e->modifiers()&Qt::ShiftModifier);
+    else if(ctrl&&k==Qt::Key_Y)undoEdit(true);
+    else if(ctrl&&enter)key(A::Fast);
+    else if(ctrl&&k==Qt::Key_D)key(A::Copy);
+    else if(k==Qt::Key_Space||k==Qt::Key_F5)togglePlay();
+    else if(k==Qt::Key_Right){playing=false;doStep();}
+    else if(k==Qt::Key_Left)goBack();
+    else if((k==Qt::Key_Home||k==Qt::Key_End||k==Qt::Key_PageUp||k==Qt::Key_PageDown)&&!script().empty()){
+        int last=int(script().size())-1,row=selectedRow>=0?selectedRow:scroll;
+        row=k==Qt::Key_Home?0:k==Qt::Key_End?last:row+(k==Qt::Key_PageUp?-1:1)*(visible-1);
+        selectedRow=std::clamp(row,0,last);seeRow(selectedRow);playing=false;
+    }
+    else if((k==Qt::Key_Up||k==Qt::Key_Down)&&!script().empty()){
+        int row=selectedRow<0?0:std::clamp(selectedRow+(k==Qt::Key_Up?-1:1),0,int(script().size())-1);
+        if(ctrl&&selectedRow>=0){Script p=script();moveCard(p,selectedRow,row);apply(p,row);}
+        selectedRow=row;seeRow(row);playing=false;
+    }
+    else if(enter&&selectedRow>=0)editArg(selectedRow);
+    else if(k==Qt::Key_F9&&selectedRow>=0)key(A::Breakpoint,selectedRow);
+    else if(k==Qt::Key_R)key(A::Reset);
+    else if(k==Qt::Key_H)key(A::Hint);
+    else if(k==Qt::Key_B)key(A::Book);
+    else if(k==Qt::Key_E&&lab)key(A::Lab);
+    else if(k==Qt::Key_G&&lab)key(A::Packet);
+    else if(k==Qt::Key_Tab)key(A::Tab,(record().active+1)%3);
+    else if(k==Qt::Key_F1)key(A::Guide);
+    else if(k==Qt::Key_Delete&&selectedRow>=0)remove(selectedRow);
+    else if(k>=Qt::Key_1&&k<=Qt::Key_9&&k-Qt::Key_1<int(level().palette.size()))addCard(level().palette[k-Qt::Key_1],int(script().size()));
+    else QWidget::keyPressEvent(e);
+    update();
 }
-void Window::loadSettings() {
-    // Automated GUI tests must not depend on a developer's local tool config.
-    if (qEnvironmentVariableIsSet("AM_IGNORE_LOCAL_SETTINGS")) return;
-    QFile file(root_ + "/local.settings.json"); if (!file.open(QIODevice::ReadOnly)) return;
-    QByteArray bytes = file.readAll();
-    // Editors such as Windows PowerShell 5 write a UTF-8 BOM; QJsonDocument
-    // rejects it, which would silently drop the user's settings.
-    if (bytes.startsWith("\xEF\xBB\xBF")) bytes.remove(0, 3);
-    auto config = QJsonDocument::fromJson(bytes).object();
-    tools_.python = config.value("python").toString(tools_.python);
-    tools_.compiler = config.value("compiler").toString(tools_.compiler);
-    tools_.compileTimeout = qBound(1000, config.value("compile_timeout_ms").toInt(30000), 300000);
-    tools_.runTimeout = qBound(50, config.value("run_timeout_ms").toInt(10000), 300000);
-    tools_.autoTrace = config.value("auto_trace").toBool(false);
-}
-void Window::configureTools() {
-    if (runner_->busy()) return;
-    QDialog dialog(this); dialog.setWindowTitle("本机工具设置 · 不提交 Git"); dialog.setMinimumWidth(650); auto* layout = new QFormLayout(&dialog);
-    auto* python = new QLineEdit(tools_.python); auto* compiler = new QLineEdit(tools_.compiler);
-    auto* compileTime = new QSpinBox; compileTime->setRange(1000, 300000); compileTime->setValue(tools_.compileTimeout); compileTime->setSuffix(" ms");
-    auto* runTime = new QSpinBox; runTime->setRange(50, 300000); runTime->setValue(tools_.runTimeout); runTime->setSuffix(" ms");
-    auto* autoTrace = new QCheckBox("Python 自动推断（无需 algomotion；C++ 仍使用 SDK）");
-    autoTrace->setChecked(tools_.autoTrace);
-    layout->addRow("Python 可执行文件", python); layout->addRow("C++ 编译器", compiler); layout->addRow("编译限时", compileTime); layout->addRow("运行限时", runTime);
-    layout->addRow("代码模式", autoTrace);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); layout->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted) return;
-    tools_.python = python->text(); tools_.compiler = compiler->text(); tools_.compileTimeout = compileTime->value(); tools_.runTimeout = runTime->value();
-    tools_.autoTrace = autoTrace->isChecked();
-    QJsonObject config{{"python", tools_.python}, {"compiler", tools_.compiler}, {"compile_timeout_ms", tools_.compileTimeout}, {"run_timeout_ms", tools_.runTimeout}, {"auto_trace", tools_.autoTrace}};
-    QFile file(root_ + "/local.settings.json");
-    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(config).toJson()) < 0) QMessageBox::warning(this, "保存设置失败", file.errorString());
-}
-void Window::captureScreenshot() {
-    auto path = QFileDialog::getSaveFileName(this, "保存当前结构图", root_ + "/structure.png", "PNG (*.png)");
-    if (!path.isEmpty() && !canvas_->saveImage(path)) QMessageBox::warning(this, "保存失败", "无法写入 PNG 文件");
-}
-void Window::closeEvent(QCloseEvent* event) {
-    if (runner_->busy()) { runner_->cancel(); event->ignore(); return; }
-    if (confirmDiscard()) event->accept(); else event->ignore();
-}
-
-bool Window::smokeTest() {
-    return editor_->toPlainText().contains("algomotion") && examples_->count() == 8
-        && canvas_->scene() && !runner_->busy();
-}
-
-void Window::captureDemo(const QString& file, const QString& example, const QString& language) {
-    { QSignalBlocker block(language_); language_->setCurrentIndex(language == "cpp" ? 1 : 0); }
-    examples_->setCurrentIndex(qMax(0, examples_->findData(example))); loadExample();
-    connect(runner_, &Runner::finished, this, [this, file, example](const QString&, bool success, const QString&) {
-        if (!success) { QCoreApplication::exit(1); return; }
-        int target = example == "linear" ? 15 : example == "tree" ? 10 : example == "graph" ? 12 : replay_.count() - 1;
-        seek(qMin(target, replay_.count() - 1), false); canvas_->fitContent();
-        QTimer::singleShot(250, this, [this, file] {
-            bool saved = grab().save(file); QCoreApplication::exit(saved ? 0 : 1);
-        });
-    });
-    execute();
-}
+} // namespace post
