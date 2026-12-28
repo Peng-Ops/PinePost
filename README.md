@@ -1,8 +1,8 @@
 # 松果邮局 · 最后一班邮车
 
-**Pine Post / The Last Mail Train**　0.9.0　·　Windows x64　·　单人离线　·　简体中文
+**Pine Post / The Last Mail Train**　0.10.0　·　Windows x64　·　单人离线　·　简体中文
 
-[下载 Windows 免安装版](https://github.com/Peng-Ops/PinePost/releases/download/pinepost-v0.9.0/PinePost-0.9.0-win64.zip) · [实机录像](https://github.com/Peng-Ops/PinePost/releases/download/pinepost-v0.9.0/NightMail.mp4) · [美术簿](https://github.com/Peng-Ops/PinePost/releases/download/pinepost-v0.9.0/PinePost-0.9.0-art.zip) · [版本与校验信息](https://github.com/Peng-Ops/PinePost/releases/tag/pinepost-v0.9.0)
+[新玩法手册](docs/NIGHT.md) · [操作速查](docs/PLAY.txt) · [验证记录](docs/VERIFICATION.md) · [旧版 0.9.0 发布页](https://github.com/Peng-Ops/PinePost/releases/tag/pinepost-v0.9.0)
 
 ![松果邮局的夜班列车跨过峡谷，小栗拿着一封信](docs/shots/title.png)
 
@@ -14,15 +14,23 @@
 
 |手头的文件|如何运行|
 |---|---|
-|`PinePost-0.9.0-win64.zip`|先解压整个包，进入 `PinePost`，双击 `PinePost.exe`。保留旁边的 DLL、`platforms` 和 `sound`。|
+|`PinePost-0.10.0-win64.zip`|先解压整个包，进入 `PinePost`，双击 `PinePost.exe`。保留旁边的 DLL、`platforms` 和 `sound`。|
 |克隆的仓库、GitHub 源码包或本地源码包|按下方「从源码构建」编译，完成后双击 `Start.cmd` 或 `play\PinePost.exe`。|
-|美术包|完整解压，打开 `ArtKit\index.html`，可以逐帧查看角色动作、沿线场景和封面。|
+|0.9.0 美术包|完整解压，打开 `ArtKit\index.html`，可以逐帧查看角色动作、沿线场景和封面。|
 
 建议在 Windows 10 或 11 的 64 位桌面上运行，显示区域至少 1280 × 720。使用鼠标和键盘。按 **F11** 切换全屏，设置里可以切换字体、减少画面动态、分别调整音乐、环境和操作音量。运行版无需网络、账号、编译器或另装 Qt。
 
 [操作速查](docs/PLAY.txt) · [54 关目标与三星条件](docs/LEVELS.md) · [指令索引](docs/CARDS.md) · [工坊输入格式与样例](docs/SAMPLES.md)
 
-[版本下载页](https://github.com/Peng-Ops/PinePost/releases/tag/pinepost-v0.9.0) 另附两分钟操作录像 `NightMail.mp4`，可以先看拖拽、试跑、行车记录、加急件、修路、合并子树与删点。美术素材的分格与导出方法见[夜邮美术簿说明](https://github.com/Peng-Ops/PinePost/blob/pinepost-v0.9.0/ArtKit/README.md)。
+## 今晚有三件新鲜事
+
+- **想直接动手？** 标题按 **S**，点「红黑树」和「装入示例」。删去 5，看看金色和绿色的两条路径差了几个黑点。按空格就能重看整个过程。沙盒还可以改挂车厢、拆铁路、给书楼分叶页。
+- **想试一场综合挑战？** 标题按 **J**，接第七站的「暴雨中的紧急救援」。先修一条最省材料的铁路，再用自己修好的线路送药。十二站共 36 段，交接和主线星级分开记录。
+- **想查出红黑树程序漏了哪种情况？** 从自由工坊进 12-08，按 **F7**。按树形查看 410 组结果，点「复盘」回到错例现场。正式拿星需要在主线通过全部 410 组。
+
+![站长急令里第七站的三段任务](docs/shots/orders.png)
+
+每份存档都有独立的主线、工坊、急令和九本实验记录。标题按 **P** 可以切换三个存档位。详见[夜班手册](docs/NIGHT.md)。本地演示文件为 `NightShift-0.10.0.mp4`，录像与运行包分开发放。旧版[夜邮美术簿](https://github.com/Peng-Ops/PinePost/blob/pinepost-v0.9.0/ArtKit/README.md)保留了角色和沿线场景的分格与导出方法。
 
 ## 第一袋信
 
@@ -74,9 +82,9 @@
 
 ## 本机进度
 
-关闭游戏后备份 `%LOCALAPPDATA%\PinePost\PinePost`。主存档是 `night-route.json`，上一次写入前的内容保存在 `night-route.json.bak`。存档包括进度、程序、选项和自拟输入。重开游戏会重置执行现场、断点和撤销栈。旧试玩版的 `desk.json` 保留，两版进度分开。
+关闭游戏后备份整个 `%LOCALAPPDATA%\PinePost\PinePost`。三个存档依次是 `night-route.json`、`night-route-2.json`、`night-route-3.json`。上次写入前的内容保存在同名的 `.bak` 文件。游戏重启后，程序、设置、工坊数据、急令交接和沙盒操作记录都在。主线的临时执行现场、断点与编辑撤销栈会重置。
 
-遇到读档失败，先保留原文件和备份。能恢复时，游戏会先另存损坏文件再恢复。如果两份都读不出，本次游玩只写内存。不要同时开两个窗口写同一份进度。
+0.9.0 的正常进度自动沿用为第一档，首次改写旧格式时保留一份 `.v3`。早期试玩版的 `desk.json` 仍单独保留。读档失败时，游戏先尝试备份，恢复前另存损坏的原件。若两份都读不出、版本过新或文件被其他程序修改，游戏会保护原件，未保存的进度仅在本次运行中有效。请留意标题上的存档提示。
 
 ## 从源码构建
 
