@@ -236,8 +236,13 @@ static void profiles(){
     {
         Window w(path);w.ticker.stop();w.resize(1280,720);w.show();refresh(w);
         w.loadMission(0,false,false);w.apply(w.level().example);w.fastForward();w.home();refresh(w);
+        key(w,Qt::Key_F11);CHECK(w.fullScreenChoice&&w.isFullScreen());
         click(w,A::Profiles);CHECK(w.previews[0].stars==3&&w.previews[1].status==SlotInfo::Empty);
         click(w,A::SelectProfile,1);CHECK(w.slot==1&&w.completed()==0&&w.script()==w.level().starter);
+        CHECK(!w.fullScreenChoice&&!w.isFullScreen());
+        key(w,Qt::Key_P);key(w,Qt::Key_1);CHECK(w.fullScreenChoice&&w.isFullScreen());
+        key(w,Qt::Key_F11);CHECK(!w.fullScreenChoice&&!w.isFullScreen());
+        key(w,Qt::Key_P);key(w,Qt::Key_2);
         w.loadMission(id(P::Erase),true);w.apply(w.level().example);w.home();refresh(w);
         key(w,Qt::Key_P);key(w,Qt::Key_3);CHECK(w.slot==2&&w.bench[id(P::Erase)].scripts[0].empty());
         key(w,Qt::Key_P);key(w,Qt::Key_2);CHECK(w.bench[id(P::Erase)].scripts[0]==levels()[id(P::Erase)].example);
@@ -259,13 +264,46 @@ static void profiles(){
     auto newer=doc;newer["version"]=33;
     put(path,QJsonDocument(newer).toJson());put(path+".bak",original);
     {Window w(path);CHECK(!w.canSave&&w.stars()==0);}
-    doc["version"]=3;
+    {Window w(path);w.openProfiles();w.selectProfile(1);CHECK(w.slot==1&&w.canSave);w.openProfiles();w.selectProfile(0);CHECK(w.slot==1);}
+    put(path+".active","1");
+    for(int fault=0;fault<5;fault++){
+        auto bad=doc;
+        if(fault==0)bad.remove("orders");
+        if(fault==1)bad.remove("yard");
+        if(fault==2){
+            auto y=bad["yard"].toObject();auto pages=y["sheets"].toArray();
+            auto stack=pages[0].toObject();stack["moves"]=QJsonArray{QJsonArray{int(yard::Tool::Take),2,-1,-1}};
+            stack["cursor"]=0;pages[0]=stack;y["sheets"]=pages;bad["yard"]=y;
+        }
+        if(fault==3){
+            auto orders=bad["orders"].toArray();orders.replace(3,orders.at(1));bad["orders"]=orders;
+        }
+        if(fault==4){
+            auto route=bad["route"].toArray();auto first=route[0].toObject();
+            auto work=first["work"].toArray();work[1]=QJsonArray{QJsonArray{int(O::Jump),800}};
+            first["work"]=work;route[0]=first;bad["route"]=route;
+        }
+        put(path,QJsonDocument(bad).toJson());put(path+".bak",original);
+        Window w(path);CHECK(w.canSave&&w.stars()==3);
+    }
+    doc["version"]=3;doc.remove("yard");doc.remove("station");doc.remove("orders");
     auto legacy=QJsonDocument(doc).toJson();put(path,legacy);
     {Window w(path);CHECK(w.stars()==3);w.save();}
     QFile migrated(path+".v3");CHECK(migrated.open(QIODevice::ReadOnly)&&migrated.readAll()==legacy);
     CHECK(f.open(QIODevice::ReadOnly)&&QJsonDocument::fromJson(f.readAll())["version"].toInt()==4);f.close();
     {Window w(path);w.rate=2;put(path,"external");w.save();CHECK(!w.canSave);}
     CHECK(f.open(QIODevice::ReadOnly)&&f.readAll()=="external");
+    // Two instances load the same empty desk. The second must not be able to
+    // overwrite the first or abandon its own unsaved sandbox on slot change.
+    auto same=root.filePath("双窗口.json");
+    {
+        Window first(same);Window second(same);
+        first.openYard();first.yardDo(yard::Tool::Demo);
+        second.openYard();second.yardDo(yard::Tool::Put);
+        first.dismiss();second.dismiss();second.openProfiles();second.selectProfile(1);
+        CHECK(first.canSave&&!second.canSave&&second.slot==0&&second.experiments.current().pos==1);
+    }
+    {Window recovered(same);CHECK(recovered.canSave&&recovered.experiments.current().board.values.size()==4);}
 }
 static void files(){
     QTemporaryDir root;CHECK(root.isValid());

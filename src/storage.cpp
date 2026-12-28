@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -21,7 +22,17 @@ bool readProgram(const QJsonValue& data,const Level& level,Script& result){
         if(pair.size()!=2)return false;
         int op=pair[0].toInt(-1),arg=pair[1].toInt(-2);
         if(op<0||op>=int(Op::Count)||!level.allows(Op(op))||arg < -1||arg>999)return false;
-        if(level.fixedCursor()&&def(Op(op)).arg==Arg::Node&&arg!=current)return false;
+        // A draft may refer to a different sample or an as-yet unwritten jump.
+        // Retain it when the parameter can exist on this kind of desk.
+        switch(def(Op(op)).arg){
+        case Arg::None:if(arg!=current)return false;break;
+        case Arg::Node:if(arg>99||(level.fixedCursor()&&arg!=current))return false;break;
+        case Arg::Line:if(arg>=maxLines)return false;break;
+        case Arg::Edge:if(arg>=towns*(towns-1)/2)return false;break;
+        case Arg::Pair:case Arg::Link:if(arg>7)return false;break;
+        case Arg::Run:if(arg>14)return false;break;
+        case Arg::Role:if(arg<Gap||arg>Distant)return false;break;
+        }
         p.push_back({Op(op),arg});
     }
     result=std::move(p);return true;
@@ -56,6 +67,8 @@ bool deserialize(const QJsonArray& records,std::vector<SaveEntry>& to,bool lab){
         if(e.active<0||e.active>2||!t["visited"].isBool())return false;
         e.visited=t["visited"].toBool();
         if(lab){
+            if(!t["data"].isString()||!t["custom"].isBool()||t["sample"].toInt(-1)<0||
+               t["sample"].toInt(-1)>=int(it->samples.size())||t["express"].toInt(-1)<0||t["delivered"].toInt(-1)<0)return false;
             e.data=t["data"].toString();
             e.usingCustom=t["custom"].toBool(!e.data.isEmpty());
             e.chosenSample=std::clamp(t["sample"].toInt(),0,int(it->samples.size())-1);
@@ -67,9 +80,8 @@ bool deserialize(const QJsonArray& records,std::vector<SaveEntry>& to,bool lab){
         }else{
             e.medals=t["stars"].toInt(-1);
             if(e.medals<0||e.medals>7||(e.medals&&!(e.medals&1)))return false;
-            e.lines=std::clamp(t["size"].toInt(),0,maxLines);
-            e.time=std::clamp(t["time"].toInt(),0,stepLimit);
-            e.cost=std::clamp(t["cost"].toInt(-1),-1,99999);
+            e.lines=t["size"].toInt(-1);e.time=t["time"].toInt(-1);e.cost=t["cost"].toInt(-2);
+            if(e.lines<0||e.lines>maxLines||e.time<0||e.time>stepLimit||e.cost< -1||e.cost>99999)return false;
         }
         to[size_t(it-all.begin())]=std::move(e);
     }
@@ -121,6 +133,7 @@ struct DiskProfile {
     QByteArray bytes;
     std::vector<SaveEntry> route,workshop;
     DispatchBook orders;
+    yard::Workbook experiments;
     bool newer=false;
     bool read(QString path){
         QFile file(path);
@@ -130,7 +143,8 @@ struct DiskProfile {
         int version=doc["version"].toInt();
         newer=version>format;
         if(newer||version<3)return false;
-        orders={};
+        orders={};experiments={};
+        if(version==format&&!experiments.decode(doc["yard"].toObject()))return false;
         if(version==format&&!readOrders(doc["orders"].toArray(),orders))return false;
         route.resize(levels().size());workshop.resize(levels().size());
         return deserialize(doc["route"].toArray(),route,false)&&deserialize(doc["workshop"].toArray(),workshop,true);
@@ -152,6 +166,8 @@ void Window::openProfiles(){
         if(data.read(path))card.status=SlotInfo::Ready;
         else if(!data.newer&&data.read(path+".bak")){path+=".bak";card.status=SlotInfo::Backup;}
         else{card.status=SlotInfo::Unreadable;continue;}
+        for(auto& order:data.orders)card.legs+=deliveredLegs(order.stamps);
+        for(auto& sheet:data.experiments.entries)if(!sheet.moves.empty())++card.experiments;
         card.date=QFileInfo(path).lastModified().toString("MM/dd  HH:mm");
         for(auto& entry:data.route){
             if(entry.medals&1)card.deliveries++;
@@ -176,11 +192,12 @@ void Window::selectProfile(int index){
         if(index==slot){setOverlay(Overlay::Title);return;}
         if(previews[index].status==SlotInfo::Unreadable){notify("该档案读不出，原文件已保留。");return;}
         save();
-        if(!canSave&&(!progress.empty()&&std::any_of(progress.begin(),progress.end(),[](auto& e){return e.visited;}))){
+        if(!canSave&&(protectedState.isEmpty()||profileBytes()!=protectedState)){
             notify("本次进度只在内存中，为避免丢失，无法切换档案。",3800);return;
         }
     }
-    slot=index;saveFile=slotPath(index);lastWritten.clear();canSave=true;
+    slot=index;saveFile=slotPath(index);lastWritten.clear();protectedState.clear();canSave=true;
+    experiments={};yardView={};
     dispatches={};assignment.reset();orderView=relayStation=1;leg=0;receiptText.clear();
     progress.clear();bench.clear();
     for(auto& l:levels()){progress.emplace_back(l.starter);bench.emplace_back(l.starter);}
@@ -188,13 +205,15 @@ void Window::selectProfile(int index){
     lab=seenEnding=resumeAfterLetter=storyReplay=false;drill=-1;review={};
     custom.reset();otherPapers={};undo.clear();redo.clear();trials={};packetPreview={};
     selected=selectedRow=breakLine=-1;titlePick=scroll=0;
-    if(boot){sound=true;rate=1;musicVolume=5;effectsVolume=7;ambientVolume=4;}
+    sound=true;rate=1;musicVolume=5;effectsVolume=7;ambientVolume=4;
+    autoPause=true;reduceMotion=traditionalFont=fullScreenChoice=false;
     if(!boot)setOverlay(Overlay::Title);
     toastEnd=0;load();wear(outfit);
     paint::systemType=traditionalFont;
     chapterView=level().chapter;
     qint64 feedback=toastEnd;
     resetMachine();toastEnd=feedback;
+    if(!canSave)protectedState=profileBytes();
     if(!boot){
         syncAudio();
         if(fullScreenChoice!=isFullScreen()&&isVisible())restoreDisplay();
@@ -209,6 +228,8 @@ void Window::selectProfile(int index){
 void Window::load(){
     if(saveFile.isEmpty()||(!QFile::exists(saveFile)&&!QFile::exists(saveFile+".bak")))return;
     DiskProfile disk;
+    QLockFile guard(saveFile+".write.lock");
+    if(!guard.tryLock(120)){canSave=false;return;}
     if(!disk.read(saveFile)){
         if(disk.newer||!disk.read(saveFile+".bak")){canSave=false;return;}
         if(QFile::exists(saveFile)&&!QFile::copy(saveFile,saveFile+".damaged-"+QString::number(QDateTime::currentMSecsSinceEpoch()))){
@@ -219,6 +240,7 @@ void Window::load(){
     }
     lastWritten=disk.bytes;progress=std::move(disk.route);bench=std::move(disk.workshop);
     const auto& doc=disk.doc;
+    experiments=std::move(disk.experiments);
     dispatches=std::move(disk.orders);orderView=std::clamp(doc["station"].toInt(1),1,stationCount);
     sound=doc["sound"].toBool(true);rate=std::clamp(doc["speed"].toInt(1),0,4);
     musicVolume=std::clamp(doc["music"].toInt(5),0,10);
@@ -235,17 +257,24 @@ void Window::load(){
     stampsRead=doc["letters"].toInt()&4095;
     mission=lastCampaign;
 }
-void Window::save(){
-    if(saveFile.isEmpty()||!canSave)return;
-    auto bytes=QJsonDocument(QJsonObject{
+QByteArray Window::profileBytes()const{
+    return QJsonDocument(QJsonObject{
         {"version",format},{"uniform",outfit},{"charm",souvenir},{"route",serialize(progress)},{"workshop",serialize(bench)},
+        {"yard",experiments.encode()},
         {"station",orderView},{"orders",saveOrders(dispatches)},
         {"current",lastCampaign},{"experiment",lastLab},{"ending",seenEnding},{"letters",stampsRead},
         {"music",musicVolume},{"foley",effectsVolume},{"ambient",ambientVolume},{"speed",rate},{"sound",sound},
         {"reduced",reduceMotion},{"clearText",traditionalFont},{"pause",autoPause},{"full",fullScreenChoice}
     }).toJson(QJsonDocument::Compact);
+}
+
+void Window::save(){
+    if(saveFile.isEmpty()||!canSave)return;
+    auto bytes=profileBytes();
     if(bytes==lastWritten)return;
     bool ok=bytes.size()<=maxBytes&&QDir().mkpath(QFileInfo(saveFile).absolutePath());
+    QLockFile guard(saveFile+".write.lock");
+    if(ok)ok=guard.tryLock(120);
     QFile old(saveFile);
     if(ok&&old.exists()){
         if(!old.open(QIODevice::ReadOnly)||old.size()>maxBytes)ok=false;
@@ -277,6 +306,7 @@ void Window::profiles(QPainter& p){
         sprite(p,{x+27,396,87,99},art.stamps[info.chapter-1]);
         pix(p,{x+139,393,201,42},bad?"无法读取":missing?"新旅程":stop(info.chapter).name,24,brown,left,1);
         txt(p,{x+139,445,204,36},bad?"已保留原件":missing?"从松针镇出发":QString("已投递  %1 / 54").arg(info.deliveries),20,ink,left);
+        if(!missing&&!bad)txt(p,{x+30,486,308,32},QString("急令 %1 / 36    ·    沙盒 %2 / 9").arg(info.legs).arg(info.experiments),18,brown);
         star(p,{x+48,545},15,info.stars>0);
         txt(p,{x+76,521,93,48},QString::number(info.stars),21,ink,left);
         txt(p,{x+148,521,188,48},info.status==SlotInfo::Backup?"可恢复备份":info.date,18,brown,right);

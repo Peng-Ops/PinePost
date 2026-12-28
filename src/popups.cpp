@@ -173,6 +173,8 @@ void Window::hints(QPainter& p){
     pix(p,{430,453,740,37},refStage==0?"解题提示":refStage==1?"再想一步":"查看参考程序",24,cream,left);
     QString body=refStage==0?(custom?workshopHint(l,sample()):l.hint):refStage==1?insight(l.puzzle):
         QString("将把一份 %1 行的解法放入当前程序 %2。可以单步观察，也能用 Ctrl + Z 撤销载入。").arg(sampleAnswer().size()).arg(QChar('A'+record().active));
+    if(refStage==1&&sample().budget)
+        body="车从 A 到 C 可以经 B 走三公里。再找一段直达 E 的路。剩下的材料只需把 D 接到这棵树上。";
     if(refStage==2&&custom)body+=orderId()?"这份解法对应当前加急件。":"这份解法只针对标准样例。";
     para(p,{430,503,737,110},body,22,white,false,34,Qt::AlignLeft);
     for(int i=0;i<3;i++)cut(p,box(436.+27*i,630,18,5),1,i<=refStage?teal:mute);
@@ -271,8 +273,8 @@ void Window::settings(QPainter& p){
 }
 void Window::manual(QPainter& p){
     basePanel(p,{278,74,1044,753},"随车手册","F1");
-    QStringList pages{"编写程序","调试指令","验收与晋升","自由工坊"};
-    for(int i=0;i<4;i++)button(p,{330.+239*i,194,224,54},A::ManualPage,G::More,pages[i],{},helpPage==i?1:0,true,i);
+    QStringList pages{"编写程序","调试指令","验收与晋升","自由工坊","夜班特训"};
+    for(int i=0;i<pages.size();i++)button(p,{330.+191*i,194,179,54},A::ManualPage,G::More,pages[i],{},helpPage==i?1:0,true,i);
     using Row=std::pair<QString,QString>;
     const std::vector<Row> guide[]={
         {{"点击或拖动","点中间的指令卡，会追加到程序末尾。也可以拖到右边任意两行之间。数字键 1 至 9 可直接加卡。"},
@@ -294,7 +296,12 @@ void Window::manual(QPainter& p){
          {"带去试验","点主线的「试验」进入工坊。本关第一次进工坊时会带入主线程序，之后会沿用你在工坊的草稿。"},
          {"自拟输入","按 E 编辑数据。格式按题目变化，窗口上方有说明。Ctrl + Enter 应用。空数组或空串用英文句点表示。"},
          {"对照样例","点击样例编号可以换回标准数据，再次打开样例列表能找回上次保存的自拟数据。程序不会清空。"},
-         {"加急件","G 抽一件新任务，输入四位编号可复现。工坊只检查当前输入，不记主线星星。十二站各送达一件可领限定制服。"}}
+         {"加急件","G 抽一件新任务，输入四位编号可复现。工坊只检查当前输入，不记主线星星。十二站各送达一件可领限定制服。"}},
+        {{"站长急令","标题按 J 选站。每单三段，上一段的结果会带到下一段。首次通过的交接单会保留，重做不改变后续任务。"},
+         {"自由沙盒","标题按 S。点结构页签，按数字键或拨盘选数。电报用 A 到 Z，铁路可点站名或按 A 到 E。点操作立即生效。"},
+         {"回放现场","每种结构各有一本记录。方向键左右撤销或重做，空格回放。回退后添加新操作会替换后面的记录。"},
+         {"黑印修复班","12-08 按 F7 诊断。1 到 6 选组，Ctrl 加组号复盘组内首个错例。分组练习和工坊不发主线星星。"},
+         {"值班档案","标题按 P，再按 1 到 3 切换档案。主线、工坊、急令和沙盒均按档案分别自动保存。"}}
     };
     for(int i=0;i<5;i++){
         auto& [name,body]=guide[helpPage][i];

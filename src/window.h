@@ -2,6 +2,7 @@
 #include "journey.h"
 #include "training.h"
 #include "dispatch.h"
+#include "yard.h"
 #include "express.h"
 #include "pixel.h"
 #include <QElapsedTimer>
@@ -31,10 +32,12 @@ enum class Action {
     Revisit,Volume,JumpTo,Badge,Fast,ChapterEnd,ClearBreak,Ticket,Outfit,Charm,Log,SeekStep,
     Proof,ProofLeaf,ProofSlot,ProofChange,ProofExtreme,
     Packet,PacketChange,PacketDigit,PacketRoll,PacketLoad,PacketRecall,
-    Compare,TrialCase,TrialFocus,Profiles,SelectProfile,Clinic,Study,CancelReview,Orders,SelectOrder,Leg,NextOrder
+    Compare,TrialCase,TrialFocus,Profiles,SelectProfile,Clinic,Study,TraceDrill,CancelReview,Orders,SelectOrder,Leg,NextOrder,
+    Yard,YardTab,YardMove,YardPick,YardEdge,YardDial,YardBack,YardStep,YardPlay,
+    YardSeek,YardPage,YardReset,YardNew,YardSpeed
 };
 enum class Overlay {None,Book,Help,Hint,Done,Failed,Clear,Argument,Input,Title,Options,Album,
-                    Story,Letter,Ending,Credits,Samples,Pause,Badges,Log,Proof,Packet,Compare,Profiles,Checking,Clinic,Orders};
+                    Story,Letter,Ending,Credits,Samples,Pause,Badges,Log,Proof,Packet,Compare,Profiles,Checking,Clinic,Orders,Yard,YardClear};
 enum class Glyph {
     Sound,Mute,Full,Help,Note,Book,Down,Close,Up,Next,Prev,Bulb,Pen,
     Undo,Redo,Reset,Play,Pause,Step,Back,Speed,Bin,Plus,Flag,Tick,Star,
@@ -67,7 +70,7 @@ struct StationLog {
 using DispatchBook=std::array<StationLog,stationCount>;
 struct SlotInfo {
     enum Status { Empty,Ready,Backup,Unreadable } status=Empty;
-    int deliveries=0,stars=0,chapter=1;
+    int deliveries=0,stars=0,chapter=1,legs=0,experiments=0;
     QString date;
 };
 struct ProgramEdit {
@@ -88,6 +91,7 @@ struct ReviewRun {
     Verdict result;
     std::array<TrialRow,3> rows;
     std::array<int,drillCount> passed{},firstMiss{};
+    std::array<QString,drillCount> reasons;
 };
 struct PaperSession {
     std::vector<ProgramEdit> undo,redo;
@@ -130,7 +134,8 @@ private:
     QElapsedTimer timer;
     qint64 clock=0,lastTick=0,lastScroll=0,hoverAt=0,popupAt=0,lastDraw=0,enteredAt=0;
     QString firstFile,saveFile;
-    QByteArray lastWritten;
+    QByteArray lastWritten,protectedState;
+    QByteArray profileBytes()const;
     int slot=0;
     std::array<SlotInfo,3> previews;
     QString slotPath(int index)const;
@@ -138,6 +143,32 @@ private:
     void openProfiles();
     void profiles(QPainter&);
     std::vector<SaveEntry> progress,bench;
+    yard::Workbook experiments;
+    struct YardDesk {
+        int value=3,mark=-1,dest=-1,page=0,speed=1;
+        bool playing=false,retype=true;
+        qint64 movedAt=0,nextAt=0;
+        Overlay back=Overlay::Title;
+        yard::Board before;
+        QString error;
+    } yardView;
+    void openYard();
+    void yardTab(int);
+    void restoreYardSelection();
+    void yardDo(yard::Tool);
+    void yardSeek(int,bool playback=false);
+    void yardPick(int);
+    void yardChange(int);
+    void yardPlay();
+    bool yardKey(int key,bool ctrl);
+    void yardPanel(QPainter&);
+    void yardCanvas(QPainter&);
+    void yardSlots(QPainter&);
+    void yardTree(QPainter&);
+    void yardNetwork(QPainter&);
+    void yardTelegraph(QPainter&);
+    void yardArchive(QPainter&);
+    double yardMix()const;
     DispatchBook dispatches;
     int orderView=1,relayStation=1,leg=0;
     std::optional<Level> assignment;
@@ -211,6 +242,7 @@ private:
     void openClinic();
     void clinic(QPainter&);
     void study(int id);
+    void traceDrill(int);
     void drillSummary(QPainter&);
     void nextDrill();
     QPlainTextEdit* editor=nullptr;

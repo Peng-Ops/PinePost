@@ -1,4 +1,4 @@
-#include "draw.h"
+#include "atelier.h"
 #include <QPainterPath>
 #include <functional>
 #include <numeric>
@@ -68,6 +68,34 @@ void Window::chalk(QPainter&p){
     auto& s=state;auto& l=level();auto puzzle=l.puzzle;
     bool forest=puzzle==P::ForestWalk,balance=puzzle==P::Balance;
     auto &t=s.tree;auto& old=history.empty()?s:history.back();
+    int focus=selected>=0?selected:s.cursor;
+    auto currentText=focus>=0?QString::number(focus):"NIL";
+    bool editable=l.chapter==12&&!l.fixedCursor();
+    if(l.rb()){
+        depot::LanternSelection sel;
+        sel.focus=focus;sel.hover=hover.action==A::Node?hover.id:-1;
+        bool repairing=balance&&!t.nodes.count(sample().goal);
+        if(repairing&&s.debt&&s.gapParent>=0){
+            sel.gap=s.gap;sel.missingAt=s.gap<0?s.gapParent:-1;sel.missingLeft=s.gapLeft;
+        }
+        auto keys=depot::orchard(p,{41,173,854,464},t,old.tree,reduceMotion?1:ease(mix()),sel,motion());
+        if(editable)for(auto& [key,r]:keys)
+            add(A::Node,r,key,"选择灯笼 "+QString::number(key)+" 作为下一条指令的参数");
+        if(repairing){
+            for(int role=0;role<=Distant;++role){
+                int k=relative(s,role);
+                auto text=roleName(role)+"  "+(k<0?"NIL":QString::number(k));
+                tag(p,R(68+role*160,589,151,40),deep,role==0?gold:ice,text,17);
+            }
+        }else{
+            cut(p,{67,586,802,44},4,alpha(deep,232));
+            txt(p,{84,583,209,49},"游标   "+currentText,20,gold,left);
+            txt(p,{297,583,551,49},"R 红   ·   B 黑   ·   方点是空叶，计入黑高",19,sky,right);
+        }
+        auto audit=t.audit(t.keys());
+        report(p,QString("旋转  %1 次").arg(s.work),audit.isEmpty()?"根黑    无双红    黑高一致":audit);
+        return;
+    }
     auto after=treePositions(t,forest),before=treePositions(old.tree,forest);
     double f=reduceMotion?1:ease(mix());
     auto now=after;
@@ -76,9 +104,6 @@ void Window::chalk(QPainter&p){
     if(t.nodes.size()>10)radius=std::min(radius,24.);
     if(t.nodes.size()>7)radius=std::min(radius,26.);
     if(forest&&t.nodes.size()>8)radius=std::min(radius,18.);
-    bool editable=l.chapter==12&&!l.fixedCursor();
-    int focus=selected>=0?selected:s.cursor;
-    bool owed=balance&&!t.nodes.count(sample().goal)&&s.debt&&s.gapParent>=0;
     for(auto& [key,node]:t.nodes)for(int dir:{-1,1}){
         int child=dir<0?node.left:node.right;
         V at=now[key];
@@ -87,32 +112,18 @@ void Window::chalk(QPainter&p){
             V target=now[child];
             chalkEdge(p,at,target,lit?warm:C("#75aaa5"),forest&&dir>0);
             if(forest&&dir>0)glyph(p,(at+target)*.5,22,G::Next,cream,3);
-        }else if(l.rb()){
-            bool gap=owed&&s.gap<0&&s.gapParent==key&&s.gapLeft==(dir<0);
-            V b=at+V(dir*radius*1.02,radius*1.58);
-            line(p,at,b,gap?gold:C("#497478"),3,true);
-            if(gap){plate(p,box(b.x(),b.y(),33,29),4,ink,gold,2);txt(p,box(b.x(),b.y(),29,26),"X",21,gold);}
-            else plate(p,box(b.x(),b.y(),10,10),2,dark,C("#507073"),1);
         }
     }
     if(t.nodes.empty())pix(p,{175,321,586,64},"空树   NIL",35,sky);
     for(auto& [key,node]:t.nodes){
         V at=now[key];bool cursor=focus==key,over=hot(A::Node,key);
-        bool rb=l.rb(),changed=old.tree.nodes.count(key)&&old.tree.nodes.at(key).red!=node.red;
-        C base=rb?(node.red?C("#ac2e3b"):C("#131321")):C("#23565b");
-        C rim=rb?(node.red?C("#ff7b56"):C("#acc1c7")):teal;
-        double r=radius+(changed?3*std::sin(f*3.14159):0);
-        nodeBadge(p,at,r,base,rim,QString::number(key),cursor,over);
-        if(rb){
-            R chip=box(at.x()+r*.72,at.y()+r*.77,22,21);cut(p,chip,3,node.red?C("#ff866d"):C("#dadfdf"));
-            txt(p,chip,node.red?"R":"B",15,ink,center,true,2);
-        }
+        double r=radius;
+        nodeBadge(p,at,r,C("#23565b"),teal,QString::number(key),cursor,over);
         if(puzzle==P::AVL){
             int bf=heightOf(t,node.left)-heightOf(t,node.right);
             tag(p,box(at.x()+r,at.y()-r,47,24),deep,std::abs(bf)>1?red:teal,QString::number(bf),16);
         }
         if(cursor)pin(p,{at.x(),at.y()-r-20},gold,2);
-        if(owed&&s.gap==key)tag(p,box(at.x()-r,at.y()-r,23,23),gold,ink,"X",16);
         if(editable)add(A::Node,box(at.x(),at.y(),2*r+10,2*r+10),key,"选择节点 "+QString::number(key)+" 作为下一条指令的参数");
     }
     if(f<1){
@@ -122,21 +133,7 @@ void Window::chalk(QPainter&p){
             p.restore();
         }
     }
-    auto currentText=focus>=0?QString::number(focus):"NIL";
-    if(l.rb()){
-        if(balance&&!t.nodes.count(sample().goal)){
-            for(int role=0;role<=Distant;++role){
-                int k=relative(s,role);
-                auto text=roleName(role)+"  "+(k<0?"NIL":QString::number(k));
-                tag(p,R(68+role*160,589,151,40),deep,role==0?gold:ice,text,17);
-            }
-        }else{
-            txt(p,{74,583,278,49},"游标   "+currentText,20,gold,left);
-            txt(p,{342,583,520,49},"R 红   ·   B 黑   ·   方点表示黑色空叶",19,sky,right);
-        }
-        auto audit=t.audit(t.keys());
-        report(p,QString("旋转  %1 次").arg(s.work),audit.isEmpty()?"根黑    无双红    黑高一致":audit);
-    }else if(l.chapter==12){
+    if(l.chapter==12){
         QString msg=puzzle==P::AVL?"角标显示左高减右高":"当前根   "+QString::number(t.root);
         txt(p,{66,590,795,41},msg,19,sky);
         report(p,"中序排列",series(l,t.ordered(),"   "));
@@ -157,8 +154,7 @@ void Window::network(QPainter&p){
     bool bfs=l.puzzle==P::Breadth,dist=l.puzzle==P::Shortest,dsu=l.puzzle==P::Districts;
     std::array<V,5> pts{V(149,392),V(342,249),V(415,503),V(607,264),V(779,413)};
     if(g.size()>7)pts={V(138,370),V(357,235),V(449,516),V(672,264),V(790,466)};
-    p.save();p.setOpacity(.16);sprite(p,{44,174,849,465},art.map);p.restore();
-    p.fillRect(R(44,174,849,465),C(0,18,30,69));
+    depot::scene(p,{41,173,854,464},yard::Kind::Rail,motion());
     bool selectable=l.allows(O::Add)||dsu;
     double t=reduceMotion?1:ease(mix());
     std::vector<V> labels;
@@ -166,14 +162,7 @@ void Window::network(QPainter&p){
         auto& e=g[i];V a=pts[e.a],b=pts[e.b];
         bool laid=s.links.count(i),prev=history.empty()?laid:history.back().links.count(i);
         bool hoverNow=hot(A::Edge,i)||selected==i,action=s.chosen==i;
-        C color=laid?teal:action?gold:hoverNow?gold:s.tried.count(i)&&!l.network()?mute:C("#85a7a6");
-        line(p,a,b,dark,13);line(p,a,b,C("#547875"),5,true);
-        if(laid||prev||hoverNow||action){
-            double f=laid==prev?1:laid?t:1-t;
-            if(laid!=prev)color=teal;
-            line(p,a,a+(b-a)*f,color,7);
-            if(f<1)dot(p,a+(b-a)*f,7,white);
-        }
+        depot::bed(p,a,b,laid==prev?double(laid):laid?t:1-t,hoverNow||action);
         double f=.5;
         if(e.a==0&&e.b==4)f=.49;
         if(e.a==1&&e.b==4)f=.35;
@@ -200,7 +189,7 @@ void Window::network(QPainter&p){
         V point=pts[k];bool cursor=s.cursor==k;
         C bg=s.tried.count(k)&&l.network()?C("#1a625d"):C("#2a303e");
         if(dsu)bg=connected(g,s.links,0,k)?C("#915434"):connected(g,s.links,4,k)?C("#14605a"):C("#2b3544");
-        nodeBadge(p,point,34,bg,s.neighbour==k?gold:cream,QString(QChar('A'+k)),cursor,false);
+        depot::depotHouse(p,point,QString(QChar('A'+k)),bg,cursor||s.neighbour==k,s.tried.count(k)&&l.network());
         if(dist){
             R r=box(point.x(),point.y()+51,74,30);tag(p,r,dark,s.tried.count(k)?teal:white,value(l,s.table[k]),19);
         }
@@ -210,7 +199,7 @@ void Window::network(QPainter&p){
         txt(p,strip,"候车队     "+townsText(s.queue),20,teal);
         report(p,"广播次序",townsText(s.out));
     }else if(dist){
-        txt(p,strip,"金圈为本站     绿色表示距离已确定",18,teal);
+        txt(p,strip,"金顶为本站     绿色表示距离已确定",18,teal);
         report(p,"暂定里程",series(l,s.table,"       "));
     }else if(dsu){
         QStringList sets;

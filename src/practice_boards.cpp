@@ -1,4 +1,4 @@
-#include "draw.h"
+#include "atelier.h"
 #include <algorithm>
 #include <functional>
 
@@ -51,6 +51,7 @@ void Window::practiceBoard(QPainter& p){
     int n=int(t.a.size());
     if(kind==P::HashStride){rack(p);return;}
     if(kind==P::Fold||kind==P::MinStack||kind==P::Cascade){
+        if(kind!=P::Fold)depot::scene(p,{41,173,854,464},yard::Kind::Stack,motion());
         queueStrip(p,l,201,kind==P::Cascade?"电码":"待处理",s.a);
         if(kind==P::Fold){
             heading(p,312,"折票台","每折一次，去掉不足一张的部分");
@@ -72,32 +73,44 @@ void Window::practiceBoard(QPainter& p){
             tag(p,{774,407,69,107},patina,white,"× "+number(s.counter),21);
             report(p,"对折次数",series(l,s.out,"     "));
         }else{
-            R paper(300,313,336,73);strip(p,paper);
-            txt(p,{318,318,143,60},"手上",21,cream);
-            if(s.hand)letter(p,{481,325,98,47},value(l,*s.hand),true);
-            else txt(p,{479,321,94,54},"空",21,mute);
+            R paper(74,313,244,73);strip(p,paper);
+            txt(p,{91,318,92,60},"手上",21,cream);
+            if(s.hand)letter(p,{188,325,98,47},value(l,*s.hand),true);
+            else txt(p,{188,321,94,54},"空",21,mute);
+            auto stack=[&](double x,QString label,const Numbers& a){
+                tag(p,box(x,316,201,36),deep,cream,label,20);
+                depot::shelf(p,box(x,481,198,272),8);
+                int n=int(a.size()),visible=std::min(n,8);
+                for(int i=0;i<visible;i++)
+                    depot::crate(p,box(x,600.-i*34,166,32),value(l,a[n-visible+i]),i+1==visible);
+                if(!n)tag(p,box(x,483,99,35),deep,mute,"空栈");
+            };
+            sprite(p,{88,395,210,192},px::panda(s.hand?px::Pose::Hold:px::Pose::Read,int(motion()/180),false,outfit));
             if(kind==P::MinStack){
-                queueStrip(p,l,421,"原栈",s.trail,int(s.trail.size())-1);
-                queueStrip(p,l,518,"记录栈",s.stack,int(s.stack.size())-1);
-                txt(p,{380,604,199,32},"最右边是栈顶",17,sky);
+                stack(450,"原栈",s.trail);stack(716,"记录栈",s.stack);
+                tag(p,{80,576,231,42},deep,gold,"亮色为栈顶",19);
                 report(p,"逐次最小",series(l,s.out,"    "));
             }else{
-                queueStrip(p,l,451,"保留栈",s.stack,int(s.stack.size())-1);
-                txt(p,{83,558,770,45},"最右是栈顶。只有 B 或相邻的 AC 能被擦掉。",19,sky);
+                stack(445,"保留栈",s.stack);
+                cut(p,{586,365,243,182},6,deep);
+                pix(p,{596,382,222,42},"消除规则",24,gold);
+                para(p,{611,432,196,108},"只有 B 或相邻的 AC 能被擦掉。亮色为栈顶。",18,cream,false,27,left);
                 report(p,"栈底到顶",series(l,s.stack,"    "));
             }
         }
         return;
     }
     if(kind==P::Runner){
-        heading(p,211,"一列车，两根指针","上方是序号，票面是节点的值");
+        depot::scene(p,{41,173,854,464},yard::Kind::Chain,motion());
+        cut(p,{72,193,792,58},5,alpha(deep,232));
+        heading(p,204,"一列车，两根指针","上方是序号，车窗内是节点的值");
         double d=std::min(150.,769./(n+1));
         for(int i=0;i<=n;i++){
             double x=column(i,n+1,d);
             if(i<n){
-                txt(p,box(x,348,73,30),two(i+1),19,sky,center,true,2);
+                tag(p,box(x,341,65,30),deep,sky,two(i+1),18);
                 arrow(p,{x+d*.34,405},{x+d*.65,405},light,3);
-                badge(p,{x,405},number(s.a[i]),i==s.cursor?gold:patina,d*.66,65);
+                depot::coach(p,{x,405},std::min(100.,d*.76),number(s.a[i]),!i,i==s.cursor);
             }else txt(p,box(x,405,d*.67,59),"NIL",22,mute,center,true,2);
         }
         auto point=[&](int i,int dy,const QString& label,C color){

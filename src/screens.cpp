@@ -52,16 +52,16 @@ void Window::titleScreen(QPainter&p){
     glowText(p,box(x,293+drift,300,56),"最后一班邮车",36,C("#ffd779"),center,6);
     bool exists=progress[0].visited;
     const QStringList list{completed()==int(progress.size())&&!seenEnding?"拆开来信":exists?"继续值班":"开始值班",
-        "沿线各站","自由工坊","回信簿","游戏设置","退出游戏","站长急令"};
-    constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit,A::Orders};
+        "沿线各站","自由工坊","回信簿","游戏设置","退出游戏","站长急令","自由沙盒"};
+    constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit,A::Orders,A::Yard};
     int row=0;
-    for(int i:{0,1,6,2,3,4,5})menuButton(p,{118.,340.+row++*63,329,56},items[i],list[i],i,titlePick==i);
+    for(int i:{0,1,6,2,7,3,4,5})menuButton(p,{118.,333.+row++*56,329,50},items[i],list[i],i,titlePick==i);
     button(p,{1179,27,200,52},A::Profiles,G::Note,QString("存档 %1").arg(two(slot+1)),"选择独立的值班档案  ·  P",0);
     if(exists||expedites())button(p,{1395,27,176,52},A::Badge,G::Star,"行李箱","查看晋升纪念物  ·  I",3);
     if(canSave&&titlePick==0&&exists)glowText(p,{96,790,378,40},jobTitle(front()),21,cream);
     if(!canSave)txt(p,{49,802,561,45},"本地存档无法读取，当前进度不会覆盖原件。",18,cream);
     if(clock<toastEnd)return;
-    txt(p,{28,856,430,30},"PINE POST   /   NIGHT MAIL     0.9.0",16,C("#aaadc3"),left,true,2,1);
+    txt(p,{28,856,430,30},"PINE POST   /   NIGHT MAIL     0.10.0",16,C("#aaadc3"),left,true,2,1);
 }
 void Window::book(QPainter&p){
     bool free=bookTab==1;
@@ -135,8 +135,9 @@ void Window::book(QPainter&p){
     button(p,{1082,744,112,47},A::NextStop,G::Prev,"上站","前一站",0,chapterView>1,-1);
     button(p,{1419,744,112,47},A::NextStop,G::Next,"下站","后一站",0,chapterView<12,1);
     txt(p,{1207,744,193,45},QString("第 %1 / 12 站").arg(two(chapterView)),19,sky);
+    if(free)button(p,{989,836,230,48},A::Yard,G::Stack,"自由沙盒","直接搭建数据结构",0);
     button(p,{1236,836,323,48},A::Orders,G::Mail,deliveredLegs(dispatches[chapterView-1].stamps)==3?"急令已完成":"本站急令","三段连续任务，不改变主线进度",3);
-    txt(p,{48,835,1157,42},free?QString("工坊可任选关卡   ·   E 自拟数据   ·   G 接加急件      已送达 %1 / 12 站    %2 / %3 关").arg(expressStations()).arg(expedites()).arg(levels().size()):
+    txt(p,{48,835,free?914.:1157.,42},free?QString("工坊可任选关卡   ·   E 自拟数据   ·   G 接加急件      已送达 %1 / 12 站    %2 / %3 关").arg(expressStations()).arg(expedites()).arg(levels().size()):
         QString("已投递 %1 / %2 份委托     ·     每一站盖完邮戳，就能收到一封回信。").arg(completed()).arg(levels().size()),20,sky,left);
 }
 } // namespace post

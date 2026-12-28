@@ -1,6 +1,6 @@
 # 第三方组件与素材说明
 
-本说明适用于《松果邮局 · 最后一班邮车》0.9.0 的 Windows x64 版本。运行时的许可原文随便携包中的 `licenses` 目录一同交付。它们各自适用于对应的组件。
+本说明适用于《松果邮局 · 最后一班邮车》0.10.0 的 Windows x64 版本。运行时的许可原文随便携包中的 `licenses` 目录一同交付。它们各自适用于对应的组件。
 
 ## Qt 6.11.0
 
@@ -22,6 +22,6 @@
 
 ## 画面、声音和示例
 
-夜邮车、山谷、车站、角色、邮戳、纪念物、关卡黑板和图标由项目中的 C++ 绘图代码生成。指令拼装、输入输出和步进调试的玩法参考了 Tomorrow Corporation 的[《Human Resource Machine》（程序员升职记）](https://tomorrowcorporation.com/humanresourcemachine)。没有使用参考游戏的源代码、人物、截图、场景、录音或音乐。所有交付截图与录像取自本项目运行画面。
+夜邮车、山谷、车站、角色、邮戳、纪念物、九组实验场景和图标由项目中的 C++ 绘图代码生成。指令拼装、输入输出和步进调试的玩法参考了 Tomorrow Corporation 的[《Human Resource Machine》（程序员升职记）](https://tomorrowcorporation.com/humanresourcemachine)。没有使用参考游戏的源代码、人物、截图、场景、录音或音乐。所有交付截图与录像取自本项目运行画面。
 
 四首背景音乐由 OpenAI Sound 为本项目生成。Windows WaveOut 用于播放，短音效和环境声由程序合成。可选录制工具调用 Windows Media Foundation，游戏本体不依赖录制工具。AI 参与范围及素材清单另见源代码文档。

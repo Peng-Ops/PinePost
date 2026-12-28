@@ -86,7 +86,9 @@ void medicine(QPainter& p,const Sample& t,const State& result,double progress,qi
     }
     auto path=rescuePath(t,result.links);
     V engine=points[0];
-    double travelled=progress*t.deadline;
+    Graph lines;
+    for(int id:result.links)lines.push_back(t.graph.at(id));
+    double travelled=progress*distances(lines).at(4);
     for(int i=1;i<int(path.size());++i){
         int u=path[i-1],v=path[i];
         auto a=points[u],b=points[v];
@@ -149,7 +151,7 @@ void Window::orders(QPainter& p){
         line(p,{673,y-6},{1507,y-6},C("#c98d55"),2,true);
         tag(p,{680,y+13,54,44},passed?green:locked?C("#aa8762"):brown,white,two(k+1),20);
         pix(p,{756,y+6,284,59},task.title,25,ink,left,1);
-        txt(p,{1042,y+8,232,57},levels()[baseIndex(task.kind)].topic,18,brown,left);
+        txt(p,{1042,y+8,232,57},ch==7&&k==2?QString("救援铁路 · 预算与时限"):levels()[baseIndex(task.kind)].topic,18,brown,left);
         button(p,{1290,y+8,214,56},A::Leg,locked?G::Lock:passed?G::Tick:G::Next,
                locked?"待交接":passed?"再跑一次":dispatches[ch-1].drafts[k].visited?"继续":"接手",task.brief,passed?3:1,!locked,k);
     }
@@ -169,7 +171,10 @@ void Window::receipt(QPainter& p){
     if(medicineRun){
         double progress=reduceMotion?1:ease((clock-popupAt-200)/3300.);
         medicine(p,t,state,progress,motion(),art.map);
-        txt(p,{363,554,870,41},QString("建设 %1 / %2 公里     ·     送药 7 / 7 公里     ·     五站通车").arg(weight(t.graph,state.links)).arg(t.budget),24,green);
+        Graph lines;
+        for(int id:state.links)lines.push_back(t.graph.at(id));
+        txt(p,{363,554,870,41},QString("建设 %1 / %2 公里     ·     送药 %3 / %4 公里     ·     五站通车").arg(weight(t.graph,state.links)).arg(t.budget)
+            .arg(distances(lines).at(4)).arg(t.deadline),24,green);
         txt(p,{364,600,869,56},"最省材料的树要绕行。新铺的 C–E 让药箱提前两公里到达。",21,ink);
     }else{
         line(p,{359,249},{1237,249},brass,2,true);

@@ -38,14 +38,19 @@ QSize Window::sizeHint()const{
     auto a=QGuiApplication::primaryScreen()->availableGeometry().size();
     return QSize(W,H).scaled(qMax(896,int(a.width()*.94)),qMax(504,int(a.height()*.91)),Qt::KeepAspectRatio);
 }
-void Window::restoreDisplay(){if(fullScreenChoice)showFullScreen();else show();}
+void Window::restoreDisplay(){if(fullScreenChoice)showFullScreen();else showNormal();}
 void Window::syncAudio(){
     if(!audio)return;
-    bool home=overlay==M::Title||((overlay==M::Options||overlay==M::Credits||overlay==M::Help||overlay==M::Badges||overlay==M::Album)&&originScreen==M::Title);
-    int ch=overlay==M::Orders?orderView:overlay==M::Story?storyChapter:level().chapter;
+    bool home=overlay==M::Title||overlay==M::Profiles||((overlay==M::Options||overlay==M::Credits||overlay==M::Help||overlay==M::Badges||overlay==M::Album)&&originScreen==M::Title);
+    int ch=overlay==M::Orders?orderView:overlay==M::Story?storyChapter:onDuty()?relayStation:level().chapter;
+    if(overlay==M::Yard||overlay==M::YardClear){
+        // Match each experiment to its chapter, independent of the last save.
+        constexpr std::array<int,yard::count> stops{3,3,2,4,8,7,10,11,12};
+        ch=stops.at(int(experiments.kind));
+    }
     bool epilogue=overlay==M::Credits&&seenEnding&&(storyReplay||creditParent==M::Title);
     int track=epilogue||overlay==M::Ending?3:home?0:ch<=3?1:ch<=8?2:3;
-    audio->set(track,sound?musicVolume:0,sound?effectsVolume:0,sound?ambientVolume:0,!home&&!epilogue&&overlay!=M::Ending,!epilogue&&(ch==4||ch==8));
+    audio->set(track,sound?musicVolume:0,sound?effectsVolume:0,sound?ambientVolume:0,!home&&!epilogue&&overlay!=M::Ending,!home&&!epilogue&&(ch==4||ch==8));
 }
 void Window::fx(Effect e)const{if(sound&&audio)audio->trigger(e);}
 int Window::completed()const{return int(std::count_if(progress.begin(),progress.end(),[](auto&e){return e.medals&1;}));}
@@ -164,6 +169,10 @@ void Window::dismiss(){
     case M::Profiles:setOverlay(M::Title);break;
     case M::Checking:cancelReview();break;
     case M::None:if(playing){playing=false;return;}setOverlay(M::Pause);break;
+    case M::YardClear:setOverlay(M::Yard);break;
+    case M::Yard:
+        if(yardView.playing){yardView.playing=false;save();update();break;}
+        save();setOverlay(yardView.back);break;
     case M::Orders:if(orderBack==M::Title)home();else setOverlay(orderBack);break;
     case M::Book:setOverlay(mapParent);break;
     case M::Letter:case M::Story:case M::Ending:storyAdvance(true);break;
@@ -307,6 +316,8 @@ void Window::tick(){
 }
 void Window::pulse(qint64 delta){
     if(overlay==M::Checking){updateReview();return;}
+    if(overlay==M::Yard&&yardView.playing&&clock>=yardView.nextAt)
+        yardSeek(experiments.current().pos+1,true);
     if(dragging && clock-lastScroll>175 && mouse.x()>=page) {
         int n=scroll;
         if(mouse.y()<first+25)--n;
@@ -325,7 +336,7 @@ void Window::pulse(qint64 delta){
             }else doStep();
         }
     }
-    bool inMotion=playing || dragging || (overlay==M::None && duration>0 && elapsed<=duration+150) ||
+    bool inMotion=playing || dragging || (overlay==M::Yard&&(yardView.playing||clock-yardView.movedAt<420)) || (overlay==M::None && duration>0 && elapsed<=duration+150) ||
         (overlay==M::Done && clock-popupAt<660);
     // Keep the changing scene responsive without redrawing a stationary desk at 30 fps.
     int deadline=inMotion?0:!isActiveWindow()?240:reduceMotion?160:32;
@@ -461,12 +472,34 @@ void Window::activate(const Hit& h){
     case A::Title:home();break;
     case A::Quit:save();close();return;
     case A::Start:resumeRoute();break;
+    case A::Yard:openYard();return;
+    case A::YardTab:yardTab(id);return;
+    case A::YardMove:yardDo(yard::Tool(id));return;
+    case A::YardPick:yardPick(id);return;
+    case A::YardDial:yardChange(id);return;
+    case A::YardEdge:{
+        auto e=experiments.current().board.graph.at(id);
+        yardView.mark=e.a;yardView.dest=e.b;yardView.value=e.w;yardView.retype=true;
+        yardView.playing=false;yardView.error.clear();break;
+    }
+    case A::YardPlay:yardPlay();return;
+    case A::YardSpeed:yardView.speed=yardView.speed%3+1;break;
+    case A::YardSeek:yardSeek(id);return;
+    case A::YardBack:yardSeek(experiments.current().pos-1);return;
+    case A::YardStep:yardSeek(experiments.current().pos+1);return;
+    case A::YardPage:yardView.page=std::clamp(yardView.page+id,0,std::max(0,(int(experiments.current().moves.size())-1)/10));break;
+    case A::YardReset:yardView.playing=false;setOverlay(M::YardClear);break;
+    case A::YardNew:
+        if(overlay!=M::YardClear)return;
+        experiments.current()={};experiments.current().board=yard::blank(experiments.kind);
+        setOverlay(M::Yard);yardTab(int(experiments.kind));return;
     case A::Orders:openOrders(overlay==M::Book?chapterView:onDuty()?relayStation:0);return;
-    case A::SelectOrder:orderView=id;fx(Effect::Page);update();return;
+    case A::SelectOrder:orderView=id;syncAudio();fx(Effect::Page);update();return;
     case A::Leg:enterLeg(orderView,id);return;
-    case A::NextOrder:orderView=orderView%stationCount+1;save();update();return;
+    case A::NextOrder:orderView=orderView%stationCount+1;syncAudio();save();update();return;
     case A::Clinic:openClinic();return;
     case A::Study:study(id);return;
+    case A::TraceDrill:traceDrill(id);return;
     case A::CancelReview:cancelReview();return;
     case A::Compare:comparePrograms();return;
     case A::TrialCase:studyTrial(id%3,id/3);return;
@@ -585,7 +618,9 @@ void Window::activate(const Hit& h){
         }
         break;
     }
-    case A::Close:dismiss();break;
+    case A::Close:
+        if(overlay==M::Yard)yardView.playing=false;
+        dismiss();break;
     case A::Choose:loadMission(id,bookTab==1);break;
     case A::Next:
         if(onDuty()){relayNext();return;}
@@ -635,7 +670,7 @@ void Window::mouseMoveEvent(QMouseEvent *e){
     mouse=local(e->position());
     Hit now=hit(mouse);
     if(!(now==hover)){hover=now;hoverAt=clock;
-        if(overlay==M::Title&&now&&now.action!=A::Profiles&&now.action!=A::Badge&&now.id>=0&&now.id<7)titlePick=now.id;
+        if(overlay==M::Title&&now&&now.action!=A::Profiles&&now.action!=A::Badge&&now.id>=0&&now.id<8)titlePick=now.id;
     }
     if((down.action==A::Row || down.action==A::Add || lineParameter(down)) && (mouse-origin).manhattanLength()>6){
         if(!dragging){playing=false;dragging=true;lastScroll=clock;dragScrollStart=scroll;}
@@ -693,7 +728,10 @@ void Window::mouseReleaseEvent(QMouseEvent *e){
 void Window::wheelEvent(QWheelEvent* e){
     int delta=e->angleDelta().y();if(!delta)delta=e->pixelDelta().y();
     if(!delta)return;
-    if(overlay==M::Book||overlay==M::Album)chapterView=std::clamp(chapterView+(delta<0?1:-1),1,12);
+    if(overlay==M::Yard){
+        yardView.page=std::clamp(yardView.page+(delta<0?1:-1),0,std::max(0,(int(experiments.current().moves.size())-1)/10));
+    }
+    else if(overlay==M::Book||overlay==M::Album)chapterView=std::clamp(chapterView+(delta<0?1:-1),1,12);
     else if(overlay==M::Compare)argPage=std::clamp(argPage+(delta<0?1:-1),0,(trialCount()-1)/8);
     else if(overlay==M::Log)argPage=std::clamp(argPage+(delta<0?1:-1),0,std::max(0,(state.steps-1)/8));
     else if(overlay==M::Samples)argPage=std::clamp(argPage+(delta<0?1:-1),0,(int(level().samples.size())-1)/20);
@@ -705,18 +743,19 @@ void Window::leaveEvent(QEvent*){
 }
 void Window::focusOutEvent(QFocusEvent*e){
     if(dragging)scroll=dragScrollStart;
-    down={};dragging=false;if(autoPause)playing=false;hover={};setCursor(Qt::ArrowCursor);QWidget::focusOutEvent(e);
+    down={};dragging=false;if(autoPause){playing=false;yardView.playing=false;}hover={};setCursor(Qt::ArrowCursor);QWidget::focusOutEvent(e);
 }
 void Window::keyPressEvent(QKeyEvent *e){
     int k=e->key();bool ctrl=e->modifiers()&Qt::ControlModifier,enter=k==Qt::Key_Return||k==Qt::Key_Enter;
     auto key=[&](A action,int id=0){activate({action,id,{},{}});};
     if(k==Qt::Key_F11){key(A::Full);return;}
+    if(overlay==M::Yard&&yardKey(k,ctrl))return;
     if(!onDuty()&&k==Qt::Key_F7&&!dragging&&!e->isAutoRepeat()&&level().puzzle==P::Balance){
         if(overlay==M::Clinic)key(A::Close);
         else if(overlay==M::None||overlay==M::Failed)key(A::Clinic);
         return;
     }
-    if(overlay==M::Clinic&&k>=Qt::Key_1&&k<=Qt::Key_6){key(A::Study,k-Qt::Key_1);return;}
+    if(overlay==M::Clinic&&k>=Qt::Key_1&&k<=Qt::Key_6){key(ctrl?A::TraceDrill:A::Study,k-Qt::Key_1);return;}
     if(k==Qt::Key_F6&&!dragging&&!e->isAutoRepeat()){
         if(overlay==M::Compare)key(A::Close);
         else if(overlay==M::None)key(A::Compare);
@@ -786,13 +825,14 @@ void Window::keyPressEvent(QKeyEvent *e){
     if(overlay==M::Title){
         if(k==Qt::Key_P){key(A::Profiles);return;}
         if(k==Qt::Key_J){key(A::Orders);return;}
+        if(k==Qt::Key_S){key(A::Yard);return;}
         if(k==Qt::Key_Up||k==Qt::Key_Down){
-            constexpr std::array<int,7> order{0,1,6,2,3,4,5};
+            constexpr std::array<int,8> order{0,1,6,2,7,3,4,5};
             int at=int(std::find(order.begin(),order.end(),titlePick)-order.begin());
-            titlePick=order[(at+(k==Qt::Key_Up?6:1))%7];hover={};fx(Effect::Tap);
+            titlePick=order[(at+(k==Qt::Key_Up?7:1))%8];hover={};fx(Effect::Tap);
         }
         if(enter||k==Qt::Key_Space){
-            constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit,A::Orders};key(items[titlePick],titlePick);
+            constexpr A items[]{A::Start,A::Book,A::ToLab,A::Album,A::Options,A::Quit,A::Orders,A::Yard};key(items[titlePick],titlePick);
         }
         update();return;
     }

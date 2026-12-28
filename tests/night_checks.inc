@@ -47,6 +47,12 @@ static void clinicChecks(){
     click(w,A::Fast);CHECK(w.overlay==M::Failed);click(w,A::Clinic);CHECK(w.overlay==M::Checking);
     key(w,Qt::Key_Escape);CHECK(w.overlay==M::Failed&&w.state.steps==1);
     click(w,A::Clinic);completeReview(w);CHECK(w.review.firstMiss[3]==0);
+    CHECK(!w.review.reasons[3].isEmpty());click(w,A::TraceDrill,3);
+    CHECK(w.overlay==M::Log&&w.state.steps==1&&w.history.size()==1&&!w.failure.isEmpty()&&!w.stars());
+    click(w,A::SeekStep,0);CHECK(!w.state.steps&&!w.resolved&&w.failure.isEmpty());
+    key(w,Qt::Key_F7);completeReview(w);
+    key(w,Qt::Key_4,Qt::ControlModifier);CHECK(w.overlay==M::Log);
+    key(w,Qt::Key_Escape);key(w,Qt::Key_F7);completeReview(w);
     click(w,A::Study,3);CHECK(w.batch==0&&w.script().size()==1);
     w.apply(w.level().example);refresh(w);
     key(w,Qt::Key_F7);completeReview(w);

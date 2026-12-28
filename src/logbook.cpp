@@ -51,7 +51,9 @@ void Window::seekHistory(int steps){
 }
 void Window::logbook(QPainter& p){
     const auto& l=level();int pages=std::max(1,(state.steps+7)/8);
-    basePanel(p,{223,81,1154,738},"行车记录",QString("%1     共 %2 步").arg(where(mission)).arg(state.steps));
+    QString name=onDuty()?deskName():where(mission);
+    if(grouped())name=training().groups[drill].title+QString("    样例 %1").arg(batch+1);
+    basePanel(p,{223,81,1154,738},grouped()&&!failure.isEmpty()?"错例复盘":"行车记录",QString("%1     共 %2 步").arg(name).arg(state.steps));
     int first=argPage*8;
     const double x[]={276,355,437,690,925,1219,1331};
     QStringList names{"步","行","执行指令","执行结果","现场记录","下一行"};
@@ -78,7 +80,8 @@ void Window::logbook(QPainter& p){
         glyph(p,{1302,y+23},20,j==state.steps?G::Eye:G::Back,focus?gold:sky);
         add(A::SeekStep,r,j,j==state.steps?"查看当前现场":"回到这一步执行之后，后面的记录会清除。");
     }
-    txt(p,{273,665,1054,46},"点击记录回到这一步之后。更晚的记录会清除，程序和已获星星保留。",18,sky,left);
+    if(grouped()&&!failure.isEmpty())txt(p,{273,665,1054,46},failure+"    ·    点记录回到这一步，继续调试。",19,warm,left);
+    else txt(p,{273,665,1054,46},"点击记录回到这一步之后。更晚的记录会清除，程序和已获星星保留。",18,sky,left);
     button(p,{270,722,188,53},A::SeekStep,G::Reset,"回到开头",{},0,true,0);
     button(p,{539,722,153,53},A::PrevPage,G::Prev,"上一页",{},0,argPage>0);
     txt(p,{693,719,196,56},QString("%1 / %2").arg(argPage+1).arg(pages),22,cream,center,true,2);

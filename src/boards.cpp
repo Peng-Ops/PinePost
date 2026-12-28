@@ -1,4 +1,4 @@
-#include "draw.h"
+#include "atelier.h"
 #include <QPainterPath>
 #include <algorithm>
 #include <functional>
@@ -47,16 +47,16 @@ void tape(QPainter& p,double y,const QString& name,const QString& value,C color=
     txt(p,R(260,y+1,577,60),value,23,white,left);
 }
 double midX(int index,int count,double pitch=98){return 468.+(index-(count-1)*.5)*pitch;}
-void axle(QPainter& p,V v){
-    dot(p,v,11,rubber);dot(p,v,7,brass);dot(p,v,3,cream);
-}
+
 }
 
 void Window::rack(QPainter& p){
     const auto& s=state;const auto& a=s.a;const auto &l=level();
     int n=int(a.size());P kind=l.puzzle;
     if(kind==P::Hash||kind==P::HashStride){
-        label(p,200,"待存信件",s.hand?"手上有一封信":"先收信，再算初始柜号");
+        depot::scene(p,{41,173,854,464},yard::Kind::Hash,motion());
+        cut(p,{72,188,792,52},5,alpha(deep,239));
+        label(p,196,"待存信件",s.hand?"手上有一封信":"先收信，再算初始柜号");
         track(p,{77,251,564,91});
         for(int i=0;i<n;i++)letter(p,R(103+i*74,272,63,46),num(a[i]),i==0);
         if(!n)txt(p,{95,267,526,52},"收件已空",21,mute);
@@ -64,21 +64,17 @@ void Window::rack(QPainter& p){
         track(p,{718,251,139,91});
         if(s.hand)letter(p,{749,270,78,51},num(*s.hand),true);
         else txt(p,{727,262,120,68},"空手",20,mute);
-        label(p,387,"七格信柜",kind==P::HashStride?QString("起点 = 编号 mod 7      步长  %1").arg(s.held<0?"—":num(s.held)):"柜号  =  编号 mod 7");
+        cut(p,{72,353,792,46},4,alpha(deep,237));
+        label(p,357,"七格信柜",kind==P::HashStride?QString("起点 = 编号 mod 7      步长  %1").arg(s.held<0?"—":num(s.held)):"柜号  =  编号 mod 7");
         for(int i=0;i<7;i++){
             double x=midX(i,7,109);
             bool f=i==s.cursor;
-            if(f)pointerTip(p,{x,465},gold,false);
-            R r=box(x,517,101,91);
-            bevel(p,r,f?gold:C("#427980"),f?cream:C("#68999d"),panel,5,false);
-            plate(p,r.adjusted(8,9,-8,-27),3,panel);
-            if(s.table[i]>=0)letter(p,box(x,508,69,40),num(s.table[i]),f);
-            else line(p,{x-13,507},{x+13,507},faint,3);
-            txt(p,box(x,550,53,25),num(i),20,f?ink:white,center,true,2);
+            if(f)pointerTip(p,{x,416},gold,false);
+            depot::cabinet(p,box(x,491,102,142),i,s.table[i],f);
         }
         line(p,{795,570},{795,597},faint,3);line(p,{795,597},{141,597},faint,3);
         line(p,{141,597},{141,572},faint,3);arrowHead(p,{141,572},{141,597},faint);
-        cut(p,{352,580,233,33},0,C("#132c38"));
+        cut(p,{344,577,248,38},4,deep);
         txt(p,{359,577,215,38},"越过 6 后回到 0",18,sky);
         report(p,"当前地址",QString("柜号  %1       探测  %2 次       已存  %3 / 7").arg(s.cursor<0?"—":num(s.cursor)).arg(s.work).arg(7-std::count(s.table.begin(),s.table.end(),-1)));
         return;
@@ -138,15 +134,16 @@ void Window::rack(QPainter& p){
         return;
     }
     if(kind==P::Heap){
+        depot::scene(p,{41,173,854,464},yard::Kind::Heap,motion());
         const auto& prev=history.empty()?s:history.back();
         auto at=[](int i){
             int d=i==0?0:i<3?1:2;
             int start=(1<<d)-1;
-            return V(midX(i-start,1<<d,747./(1<<d)),227.+112*d);
+            return V(midX(i-start,1<<d,747./(1<<d)),275.+96*d);
         };
         for(int i=1;i<n;i++){
             auto j=(i-1)/2;
-            line(p,at(j),at(i),i==s.chosen?gold:faint,5);
+            line(p,at(j),at(i),dark,9);line(p,at(j),at(i),i==s.chosen?teal:warm,4);
         }
         for(int i=0;i<n;i++){
             int j=i;
@@ -155,13 +152,10 @@ void Window::rack(QPainter& p){
                 else if(i==prev.cursor)j=prev.chosen;
             }
             auto v=at(i)+(at(j)-at(i))*(reduceMotion?0.:1-ease(mix()));
-            C c=i==s.cursor?gold:i==s.chosen?teal:sky;
-            dot(p,v+V(0,4),36,rubber);
-            dot(p,v,34,i==s.cursor?ink:panel,c,4);
-            txt(p,box(v.x(),v.y(),62,56),num(a[i]),26,c,center,true,2);
+            depot::bag(p,v,89,num(a[i]),i==s.cursor?1:i==s.chosen?2:0);
         }
-        tag(p,{73,197,119,38},ink,gold,"当前父项");
-        tag(p,{74,244,118,38},jade,white,"较大孩子");
+        tag(p,{92,237,119,38},ink,gold,"当前父项");
+        tag(p,{92,286,118,38},jade,white,"较大孩子");
         track(p,{83,522,768,92});
         for(int i=0;i<n;i++)ticket(p,{midX(i,n),566},num(a[i]),i==s.cursor,false,83,54);
         report(p,"堆序",QString("起始父项  %1      交换  %2 次       数组按层排列").arg(s.item<0?"完成":num(s.item+1)).arg(s.work));
@@ -230,20 +224,22 @@ void Window::linkBoard(QPainter& p){
         return;
     }
     if(l.puzzle==P::Splice){
+        depot::scene(p,{41,173,854,464},yard::Kind::Chain,motion());
+        cut(p,{72,185,792,47},4,alpha(deep,230));
         label(p,192,"调车场","选择将被改写后继的车厢");
         double dx=std::min(134.,784./n);
         auto pos=[&](const State& q,int i){
             int j=0;
             for(int k=0;k>=0&&j<n;k=q.next[k],j++)if(k==i)
-                return V(midX(j,n,dx),338.);
-            return V(468,521);
+                return V(midX(j,n,dx),391.);
+            return V(468,532);
         };
-        for(int y:{389,572}){
-            int w=y==389?804:228;
+        for(int y:{444,585}){
+            int w=y==444?804:228;
             line(p,{468.-w*.5,double(y)},{468.+w*.5,double(y)},brass,4);
             for(int x=468-w/2+10;x<468+w/2-10;x+=24)p.fillRect(R(x,y+3,14,6),faint);
         }
-        txt(p,{144,485,191,66},"暂存夹",22,cream,right);
+        tag(p,{172,509,160,42},deep,cream,"暂存夹",22);
         if(s.held<0)txt(p,{362,481,212,78},"空",22,mute);
         const auto& prev=history.empty()?s:history.back();
         double t=reduceMotion?1:ease(mix());
@@ -251,21 +247,19 @@ void Window::linkBoard(QPainter& p){
         for(int i=0;i<n;i++)if(s.next[i]>=0)line(p,mid(i),mid(s.next[i]),sky,5);
         for(int i=0;i<n;i++){
             V v=mid(i);double x=v.x(),y=v.y();
-            R r=box(x,y,dx-15,69);
+            double width=std::min(120.,dx-4);
+            R r=box(x,y,width-9,width*.84);
             bool focus=hot(A::Node,i)||selected==i;
-            if(focus)plate(p,pad(r,-7),6,gold);
-            for(int side:{-1,1})axle(p,{x+side*r.width()*.29,y+40});
-            bevel(p,r,i?C("#2f796f"):C("#a04b46"),i?teal:orange,dark,5,false);
-            if(!i)bevel(p,box(x-13,y-44,29,30),brown,orange,dark);
-            plate(p,box(x,y,56,42),3,cream);
-            txt(p,box(x,y,54,42),i?num(i):"车头",i?26:19,ink);
-            add(A::Node,pad(r,-6),i,QString("选择前驱  %1").arg(i));
-            if(i!=s.held)txt(p,box(x,261,dx-3,29),"→ "+pointer(s.next[i]),19,focus?gold:sky);
+            depot::coach(p,v,width,i?num(i):"车头",!i,focus);
+            add(A::Node,pad(r,-5),i,QString("选择前驱  %1").arg(i));
+            if(i!=s.held)tag(p,box(x,292,dx-11,36),deep,focus?gold:sky,"→ "+pointer(s.next[i]),19);
         }
         report(p,"目标车序",series(l,sample().b,"    →    "));
         return;
     }
-    label(p,206,"原地调向","下方数字为节点地址，方牌内是载荷");
+    depot::scene(p,{41,173,854,464},yard::Kind::Chain,motion());
+    cut(p,{72,194,792,54},4,alpha(deep,231));
+    label(p,202,"原地调向","下方数字为节点地址，车窗内是载荷");
     double dx=std::min(149.,778./std::max(1,n));
     auto x=[&](int i){return midX(i,n,dx);};
     for(int i=0;i<n;i++){
@@ -280,13 +274,13 @@ void Window::linkBoard(QPainter& p){
             line(p,v,{v.x(),height},c,3);line(p,{v.x(),height},{w.x(),height},c,3);
             line(p,{w.x(),height},w,c,3);arrowHead(p,w,{w.x(),height},c);
         }
-        ticket(p,{cx,365},num(s.a[i]),focus,false,std::min(95.,dx-13),69);
-        txt(p,box(cx,427,dx,37),"@"+num(i),20,sky,center,true,2);
+        depot::coach(p,{cx,374},std::min(107.,dx-7),num(s.a[i]),!i,focus);
+        tag(p,box(cx,442,dx-12,29),deep,sky,"@"+num(i),19);
         QStringList tags;
         if(i==s.prev)tags<<"P";
         if(i==s.cursor)tags<<"C";
         if(i==s.cached)tags<<"T";
-        if(!tags.empty())tag(p,box(cx,472,dx-15,35),focus?gold:jade,focus?ink:white,tags.join(" · "));
+        if(!tags.empty())tag(p,box(cx,483,dx-15,33),focus?gold:jade,focus?ink:white,tags.join(" · "));
     }
     if(!n)txt(p,{105,297,726,112},"空链表",24,pale);
     QStringList names{"前驱 P","当前 C","缓存 T"};
@@ -306,44 +300,60 @@ void Window::patternBoard(QPainter& p){
     const auto& s=state;bool match=level().puzzle==P::Match;
     auto& pat=match?s.b:s.a;
     int n=int(s.a.size()),m=int(pat.size());
-    auto cellX=[](int i){return 238.+i*85;};
+    depot::scene(p,{41,173,854,464},yard::Kind::Telegraph,motion());
     int k=s.cursor,j=s.border;
-    // The text cursor still points at the final matched character after Grow.
-    bool justGrew=false;
-    auto op=[&](const State& q){return q.last>=0&&q.last<int(script().size())?script()[q.last].op:Op::End;};
-    auto check=[&](const State& q){
-        if(op(q)==Op::Grow){justGrew=true;return true;}
-        return op(q)==Op::AdvanceChar||op(q)==Op::SaveBorder;
+    // Grow consumes the comparison without advancing the text cursor. Looking
+    // back to the last movement keeps jumps and MARK HIT visually stationary.
+    auto grew=[&](int back){
+        for(int i=int(history.size())-back;i>=0;i--){
+            const auto& q=i==int(history.size())?s:history[i];
+            if(q.last<0||q.last>=int(script().size()))continue;
+            auto op=script()[q.last].op;
+            if(op==Op::Grow)return true;
+            if(op==Op::AdvanceChar||op==Op::SaveBorder)return false;
+        }
+        return false;
     };
-    if(!check(s))for(auto it=history.rbegin();it!=history.rend();++it)if(check(*it))break;
-    label(p,189,match?"电报与呼号":"同一条纸带",QString("已匹配  j = %1      比较 %2 次").arg(j).arg(s.work));
-    for(int t=0;t<3;t++){
-        double y=288.+108*t;
-        auto name=QStringList{match?"电报":"原串",match?"呼号":"前缀","π 表"}[t];
-        pix(p,box(128,y,117,56),name,24,t==2?teal:cream);
-        for(int i=0;i<(t?m:n);i++){
-            bool has=t!=2||i<int(s.table.size());
-            bool focus=t==0?i==k:t==1?i==(justGrew?j-1:j):j>0&&i==j-1;
-            QString str=t==2?(has?num(s.table[i]):"·"):QString(QChar((t?pat:s.a)[i]));
-            double x=cellX(i);
-            ticket(p,{x,y},str,focus,!has,74,64);
-            if(t==0)txt(p,box(x,238,70,27),num(i+1),17,sky,center,true,2);
-            bool consumed=t==0?i<k+int(justGrew)&&i>=k+int(justGrew)-j:t==1&&i<j;
-            if(consumed)p.fillRect(R(x-30,y+36,60,5),teal);
+    bool justGrew=grew(0);
+    int read=std::min(n,k+int(justGrew));
+    int start=std::clamp(read-j,0,n);
+    const auto& old=history.empty()?s:history.back();
+    int from=history.empty()?start:std::clamp(std::min(n,old.cursor+int(grew(1)))-old.border,0,n);
+    double z=reduceMotion?1:ease(mix());
+    double offset=lerp(from,start,z);
+    double dx=std::min(76.,611./std::max(n+m,1));
+    auto cellX=[&](double i){return 216.+dx*(i+.5);};
+    tag(p,{217,191,502,74},deep,cream,QString("已匹配  j = %1      比较 %2 次").arg(j).arg(s.work),22);
+    for(int row=0;row<3;++row){
+        double y=353.+95*row;
+        auto name=QStringList{match?"电报":"原串",match?"呼号":"前缀","π 表"}[row];
+        pix(p,box(147,y,116,56),name,24,row==2?teal:cream);
+        for(int i=0;i<(row?m:n);++i){
+            bool exists=row!=2||i<int(s.table.size());
+            bool focus=row==0?i==k:row==1?i==j-int(justGrew):j>0&&i==j-1;
+            auto ch=row==2?(exists?num(s.table[i]):"·"):QString(QChar((row?pat:s.a)[i]));
+            double x=cellX(i+(row?offset:0));
+            bool consumed=row==0?i<read&&i>=read-j:row==1&&i<j;
+            depot::telephone(p,box(x,y,dx-1,57),ch,focus,consumed);
+            if(row==0)txt(p,box(x,305,dx,27),num(i+1),17,focus?gold:sky,center,true,2);
         }
     }
-    if(k<n&&j<=m){
-        double x=cellX(k),y=cellX(std::clamp(j-int(justGrew),0,m-1));
-        line(p,{x,331},{y,351},gold,3);
-        dot(p,{x,331},4,gold);dot(p,{y,351},4,gold);
+    int compare=j-int(justGrew);
+    if(k<n&&compare>=0&&compare<m){
+        double x=cellX(k),y=cellX(offset+compare);
+        line(p,{x,384},{y,415},gold,3);
+        dot(p,{x,384},4,gold);dot(p,{y,415},4,gold);
     }
-    txt(p,{99,555,741,56},j>0&&j<=int(s.table.size())?QString("若需回退，查询第 %1 格，令 j = %2").arg(j).arg(s.table[j-1]):
-        "j 为 0 时，已经没有更短的前缀了。",20,pale);
+    QString tip=j>0&&j<=int(s.table.size())?QString("若需回退，查询第 %1 格，令 j = %2").arg(j).arg(s.table[j-1]):
+        "j 为 0 时，已经没有更短的前缀了。";
+    tag(p,{145,584,646,36},deep,pale,tip,18);
     report(p,match?"匹配起点":"前缀表",series(level(),s.out,"     "));
 }
 void Window::indexBoard(QPainter& p){
     const State& s=state;const auto& t=sample();P kind=level().puzzle;
     bool directory=kind==P::Directory,plus=kind==P::BPlus;
+    depot::scene(p,{41,173,854,464},yard::Kind::Archive,motion());
+    cut(p,{72,178,792,44},4,alpha(deep,230));
     Numbers root;std::vector<Numbers> pages;
     if(directory){
         for(int i=0;i<int(s.a.size());i+=2){
@@ -363,10 +373,13 @@ void Window::indexBoard(QPainter& p){
         R tab(r.x(),r.y()-30,std::min(110.,width*.7),37);
         plate(p,tab,5,focus?gold:jade);
         txt(p,tab.adjusted(0,-4,0,0),name,17,focus?ink:white);
-        plate(p,r,6,focus?C("#643c38"):panel,focus?gold:faint,3);
+        depot::page(p,r,focus,mid.y()<400);
         for(int j=0;j<count;j++){
             double x=mid.x()+(j-(count-1)*.5)*gap;
-            ticket(p,{x,mid.y()-1},num(nums[j]),focus&&j==key,false,gap-6,59);
+            auto leaf=box(x,mid.y()-1,gap-6,56);
+            if(focus&&j==key)cut(p,leaf,4,gold);
+            if(j)line(p,{x-gap*.5,mid.y()-29},{x-gap*.5,mid.y()+26},brass,2);
+            txt(p,leaf,num(nums[j]),26,ink,center,true,2);
         }
         if(focus&&key==count)pointerTip(p,{r.right()-12,r.bottom()-3},gold);
     };
@@ -374,7 +387,7 @@ void Window::indexBoard(QPainter& p){
         double x=leafX(i);
         double start=midX(i,n,directory?69:92);
         bool f=cur==i;
-        C c=f?gold:faint;
+        C c=f?gold:C("#d4824b");
         bool pending=plus&&i==s.cached+1&&s.held>=0;
         line(p,{start,353},{x,435},pending?orange:c,3,pending);
         if(i+1<n&&(plus||directory))glyph(p,{x+dx*.5,491},24,G::Arrow,pale);

@@ -1,7 +1,8 @@
 param(
-    [string]$Version = '0.9.0',
+    [string]$Version = '0.10.0',
     [string]$Destination = '',
-    [switch]$Source
+    [switch]$Source,
+    [string]$Runtime = ''
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -9,7 +10,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (!$Destination) { $Destination=Join-Path $project 'release' }
 $dest = [IO.Directory]::CreateDirectory($Destination).FullName
-$folder = Join-Path $project 'play'
+if (!$Runtime) { $Runtime = Join-Path $project 'play' }
+$folder = (Get-Item -LiteralPath $Runtime -ErrorAction Stop).FullName
 $files = [Collections.Generic.List[string]]::new()
 foreach ($item in [IO.File]::ReadAllLines((Join-Path $folder 'SHA256SUMS.txt'))) {
     if ($item -notmatch '^([0-9a-f]{64})  ([A-Za-z0-9_+./\-]+)$') {throw "Bad manifest line $item"}
@@ -54,5 +56,11 @@ if($Source) {
         }
     }
     $info += Write-PinePostZip $project $paths 'PinePost-Night' (Join-Path $dest "PinePost-$Version-source.zip")
+}
+# A locally recorded reel is a separate deliverable, never bundled in the game.
+$reel = Join-Path $dest "NightShift-$Version.mp4"
+if (Test-Path -LiteralPath $reel -PathType Leaf) {
+    $digest=(Get-FileHash -LiteralPath $reel -Algorithm SHA256).Hash.ToLowerInvariant()
+    $info += "$digest  NightShift-$Version.mp4"
 }
 [IO.File]::WriteAllLines((Join-Path $dest 'SHA256SUMS.txt'),[string[]]$info,[Text.UTF8Encoding]::new($false))

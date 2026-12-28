@@ -40,7 +40,7 @@ struct Harness {
             ++targets;
             if(h.box.width()<=0||h.box.height()<=0||!QRectF(-2,-2,1604,904).contains(h.box.center()))issue(h,"out of bounds");
             else if(!(w.hit(h.box.center())==h))issue(h,"obscured center");
-            if(h.action==Action::Edge){
+            if(h.action==Action::Edge||h.action==Action::YardEdge){
                 for(auto& next:w.hits)if(next.action==h.action&&next.id<h.id&&h.box.adjusted(5,4,-5,-4).intersects(next.box.adjusted(5,4,-5,-4)))++overlaps;
             }
         }
@@ -61,6 +61,46 @@ struct Harness {
         }
         paint();
         if(solved&&!judge(w.level(),w.sample(),w.state).isEmpty())qFatal("Solution did not finish");
+    }
+    void specialDesks(){
+        using T=yard::Tool;using K=yard::Kind;
+        w.home();w.openYard();
+        auto test=[&](K k){
+            w.yardTab(int(k));w.yardDo(T::Clear);paint();
+            w.yardDo(T::Demo);paint(.5,false);w.clock+=430;paint();
+        };
+        for(int i=0;i<yard::count;i++)test(K(i));
+        w.yardDo(T::Clear);
+        for(int i=0;i<15;i++){
+            w.yardView.value=i;w.yardDo(T::AddNode);w.clock+=430;paint();
+        }
+        save("yard-spine");
+        w.yardView.value=2;w.yardDo(T::RotateLeft);w.clock+=430;paint();
+        w.yardTab(int(K::Rail));
+        for(int i=0;i<5;i++)for(int j=i+1;j<5;j++){
+            w.yardView.mark=i;w.yardView.dest=j;w.yardView.value=90+i+j;
+            w.yardDo(T::Connect);paint();
+        }
+        w.yardDo(T::Roads);w.clock+=430;paint();save("yard-complete");
+        w.yardTab(int(K::Telegraph));
+        for(int i=0;i<3;++i)w.yardDo(T::Text);
+        for(int i=0;i<4;++i)w.yardDo(T::Pattern);
+        w.yardDo(T::Run);w.clock+=430;paint();save("yard-longest");
+        w.yardTab(int(K::Archive));w.yardDo(T::Clear);
+        for(int i=0;i<11;i++){w.yardView.value=10+i;w.yardDo(T::Store);}
+        w.clock+=430;paint();save("yard-pages");
+        w.dismiss();w.openOrders(1);paint();
+        for(int i=1;i<=stationCount;i++){
+            w.orderView=i;paint();
+            for(int part=0;part<legCount;part++){
+                w.enterLeg(i,part);paint();w.apply(w.level().example);w.fastForward();
+                while(w.overlay==Overlay::Checking)w.updateReview();
+                if(w.overlay!=Overlay::Done)qFatal("Bad relay %d/%d",i,part);
+                w.clock+=2400;paint();
+            }
+            w.openOrders(i);
+        }
+        w.home();w.openProfiles();paint();w.dismiss();
     }
     void stress(){
         std::mt19937 rng(798);
@@ -108,6 +148,7 @@ struct Harness {
             }
             ++mission;
         }
+        specialDesks();
         std::sort(nanos.begin(),nanos.end());
         std::printf("Rendered %d frames, %d interactive targets, %d blocked, %d overlapping edge labels. Software draw at 1280x720, median %.2f ms, p95 %.2f ms.\n",
             rendered,targets,problems,overlaps,nanos[nanos.size()/2]*1e-6,nanos[nanos.size()*95/100]*1e-6);

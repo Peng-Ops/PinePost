@@ -97,7 +97,7 @@ struct Harness {
         w.loadMission(0,false);shot("arrival");w.storyAdvance();shot("arrival2");w.storyAdvance();
         shot("stage");w.openBook(false);shot("book");w.dismiss();
         w.setOverlay(M::Options);shot("preferences");w.dismiss();
-        w.setOverlay(M::Help);shot("manual");w.dismiss();
+        w.setOverlay(M::Help);shot("manual");w.helpPage=4;shot("manual-night");w.dismiss();
         w.setOverlay(M::Pause);shot("pause");w.dismiss();
         w.fastForward();shot("failed");w.dismiss();
         w.apply(w.level().example);w.fastForward();w.clock+=930;shot("success");
@@ -158,7 +158,9 @@ struct Harness {
         jump(P::Pairs,4);shot("pairs");
         jump(P::Balance,1);shot("gap");
         w.apply({{Op::Extract},{Op::PaintDark,Gap}});w.openClinic();
-        w.updateReview();shot("checking");completeReview(w);shot("clinic");w.study(3);
+        w.updateReview();shot("checking");completeReview(w);shot("clinic");
+        w.traceDrill(3);shot("trace");w.dismiss();
+        w.openClinic();completeReview(w);w.study(3);
         w.apply(w.level().example);w.fastForward();completeReview(w);shot("clinic-win");w.dismiss();w.drill=-1;
         w.setOverlay(M::Samples);shot("cases");
         w.loadMission(id(P::Balance),true);w.showEditor();shot("custom");
@@ -175,6 +177,24 @@ struct Harness {
             jump(P::Delivery,1);shot("intro"+suffix);
         }
         w.resize(1600,900);
+        w.home();w.openYard();
+        using K=yard::Kind;using T=yard::Tool;
+        for(int i=0;i<yard::count;++i){
+            w.yardTab(i);w.yardDo(T::Demo);
+            switch(K(i)){
+            case K::Chain:w.yardPick(1);w.yardDo(T::MoveFirst);break;
+            case K::Stack:w.yardDo(T::Duplicate);break;
+            case K::Queue:w.yardDo(T::Shuffle);break;
+            case K::Heap:w.yardDo(T::Build);break;
+            case K::Telegraph:for(int j=0;j<4;j++)w.yardDo(T::Tick);break;
+            case K::Tree:w.yardDo(T::DeleteNode);w.yardDo(T::Scan);break;
+            case K::Archive:w.yardDo(T::Store);w.yardPick(2);w.yardView.value=16;w.yardDo(T::Range);break;
+            case K::Hash:w.yardView.value=14;w.yardDo(T::Discard);w.yardView.value=28;w.yardDo(T::Find);break;
+            case K::Rail:w.yardPick(0);w.yardPick(4);w.yardDo(T::Shortest);break;
+            default:break;
+            }
+            CHECK(w.yardView.error.isEmpty());w.clock+=1000;shot("yard-"+QString::number(i));
+        }
     }
 static void play(Window&w){
         CHECK(w.overlay==M::Title&&w.completed()==0);
@@ -282,16 +302,17 @@ static void play(Window&w){
         click(w,A::Close);CHECK(w.overlay==M::Title);
         click(w,A::Start);CHECK(w.overlay==M::None&&w.mission==id(P::Balance));
         key(w,Qt::Key_Escape);click(w,A::Guide);
-        for(int i=1;i<=3;i++){click(w,A::ManualPage,i);CHECK(w.helpPage==i);}
+        for(int i=1;i<=4;i++){click(w,A::ManualPage,i);CHECK(w.helpPage==i);}
         click(w,A::Close);CHECK(w.overlay==M::Pause);
         click(w,A::Title);CHECK(w.overlay==M::Title);
     }
 #include "interaction_checks.inc"
 #include "night_checks.inc"
+#include "yard_checks.inc"
     static void run(QString dest){
         Window w("");w.resize(1600,900);w.show();w.ticker.stop();refresh(w);
         if(!dest.isEmpty()){album(w,dest);return;}
-        play(w);w.hide();experiments();files();profiles();longSheets();specials();comparison();clinicChecks();orderChecks();
+        play(w);w.hide();experiments();files();profiles();longSheets();specials();comparison();clinicChecks();orderChecks();yardChecks();
         std::printf("Desktop integration checks: %d\n",checks);
     }
 };

@@ -30,12 +30,13 @@ void Window::paintEvent(QPaintEvent*){
 void Window::render(QPainter& p){
     hits.clear();p.fillRect(R(0,0,W,H),dark);
     bool special=overlay==M::Title||overlay==M::Story||overlay==M::Ending||overlay==M::Credits||
-                 overlay==M::Book||overlay==M::Orders||overlay==M::Album||overlay==M::Badges;
+                 overlay==M::Book||overlay==M::Orders||overlay==M::Yard||overlay==M::YardClear||overlay==M::Album||overlay==M::Badges;
     if(special){
         if(overlay==M::Title)titleScreen(p);
         else if(overlay==M::Story||overlay==M::Ending)cutscene(p);
         else if(overlay==M::Book)book(p);
         else if(overlay==M::Orders)orders(p);
+        else if(overlay==M::Yard||overlay==M::YardClear)yardPanel(p);
         else if(overlay==M::Album)collection(p);
         else if(overlay==M::Badges)locker(p);
         else credits(p);

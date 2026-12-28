@@ -294,6 +294,62 @@ struct Reel{
         click(A::Station,levels()[m].chapter,15);wait(15);
         click(A::Choose,m,13);glide({912,492},12);wait(21);
     }
+    // A second cut follows one real dispatch, one counterexample and the
+    // nine experimental desks. Like the longer tour it uses normal clicks.
+    void nightShift(){
+        using K=yard::Kind;using T=yard::Tool;
+        auto park=[&](int time){glide({942,699},9);wait(time);};
+        auto expect=[&](M mode){
+            if(game.overlay!=mode)qFatal("New shift: expected screen %d, got %d",int(mode),int(game.overlay));
+        };
+        auto yard=[&](K kind){
+            click(A::YardTab,int(kind),7);click(A::YardMove,int(T::Demo),9);wait(12);
+        };
+        auto move=[&](T tool,int delay=9){
+            click(A::YardMove,int(tool),8);wait(delay);
+            if(!game.yardView.error.isEmpty())qFatal("Yard operation failed");
+        };
+        wait(49);click(A::Orders,6);click(A::SelectOrder,7);park(54);
+        click(A::Leg,0);wait(22);
+        for(int i:{2,0,4,6}){
+            click(A::Edge,i,7);click(A::Add,int(O::Add),7);
+        }
+        click(A::Fast);expect(M::Done);park(47);
+        click(A::Next);expect(M::None);wait(20);
+        click(A::Hint);click(A::Reveal,1);click(A::Reveal,2);click(A::Answer);wait(21);
+        click(A::Fast);expect(M::Done);park(54);
+        click(A::Next);wait(28);click(A::Fast);expect(M::Failed);park(40);
+        click(A::Retry);click(A::Delete,3);click(A::Edge,5);click(A::Add,int(O::Add));
+        click(A::Play);glide({912,762},9);
+        for(int left=250;game.overlay==M::None&&left>0;--left)frame();
+        expect(M::Done);wait(123);
+        if(game.stamped()!=1)qFatal("Dispatch incomplete");
+        click(A::Orders);click(A::Title);expect(M::Title);wait(17);
+        click(A::ToLab,2);click(A::Station,12);wait(14);click(A::Choose,baseIndex(Puzzle::Balance));
+        wait(23);click(A::Add,int(O::Extract));click(A::Clinic);park(50);expect(M::Clinic);
+        click(A::TraceDrill,3);expect(M::Log);park(47);
+        click(A::SeekStep,1);park(28);click(A::Proof);park(35);click(A::Close);
+        click(A::BackMenu);click(A::Title);expect(M::Title);
+        click(A::Yard,7);expect(M::Yard);
+        yard(K::Stack);move(T::Turn);move(T::Take);
+        yard(K::Queue);move(T::Shuffle,19);
+        yard(K::Chain);click(A::YardPick,3);move(T::MoveFirst);move(T::Reverse,21);
+        yard(K::Telegraph);for(int i=0;i<4;++i)move(T::Tick,5);move(T::Run,18);
+        yard(K::Heap);move(T::Build);move(T::PopMax,14);
+        yard(K::Rail);move(T::Roads,12);
+        click(A::YardPick,0);click(A::YardPick,4);move(T::Shortest,22);
+        yard(K::Hash);click(A::YardPick,14);move(T::Discard);
+        click(A::YardPick,28);move(T::Find,17);move(T::Stride,23);
+        yard(K::Archive);move(T::Store,21);click(A::YardPick,4);
+        click(A::YardDial,1);move(T::Range,16);
+        yard(K::Tree);move(T::DeleteNode);move(T::Scan,16);
+        click(A::YardPick,10);move(T::RotateLeft,18);
+        click(A::YardPick,18);move(T::Paint,21);
+        click(A::YardPlay);park(132);
+        auto& tree=game.experiments.current().board.tree;
+        if(game.yardView.playing||tree.root!=15||!tree.audit(tree.keys()).isEmpty())qFatal("Replay differs");
+        click(A::Close);expect(M::Title);glide({922,847},18);wait(47);writer.finish();
+    }
     void record(){
         wait(59);click(A::Start,0,14);wait(76);
         click(A::Forward,0,13);wait(63);
@@ -375,6 +431,7 @@ int main(int argc,char **argv){
     MF_OK(MFStartup(MF_VERSION));
     auto path=QDir::toNativeSeparators(QFileInfo(app.arguments().at(1)).absoluteFilePath());
     if(argc==2) {post::Reel tape(path);tape.record();}
+    else if(app.arguments().at(2)=="--night"){post::Reel tape(path);tape.nightShift();}
     else inspect(path,app.arguments().at(2));
     MF_OK(MFShutdown());
     if(SUCCEEDED(com))CoUninitialize();

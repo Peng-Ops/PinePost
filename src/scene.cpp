@@ -1,4 +1,4 @@
-#include "draw.h"
+#include "atelier.h"
 #include <QPainterPath>
 namespace post {
 using namespace layout;
@@ -166,18 +166,38 @@ void Window::mail(QPainter&p){
     if(rack){
         bool q=l.puzzle==P::Weave;
         auto& a=q?visual.queue:visual.stack;
-        txt(p,box(598,591,78,23),QString(q?"队 %1":"栈 %1").arg(a.size()),17,ink);
-        if(!a.empty()&&x<165)txt(p,box(599,559-15*(std::min(8,int(a.size()))-1),62,27),value(l,q?a.front():a.back()),21,ink,center,true,2);
-        // A train's luggage tag keeps every saved letter visible even behind the courier.
-        if(!a.empty()){
-            int count=int(a.size()),visible=std::min(count,8);
-            double width=visible*52.+148;
-            R strip=box(468,255,width,67);
-            plate(p,strip.translated(0,4),5,dark);plate(p,strip,5,C("#272039"),brass,3);
-            pix(p,R(strip.x()+9,strip.y()+6,78,55),q?"队首":"栈顶",24,teal);
-            glyph(p,{strip.x()+96,255},17,Glyph::Next,cream);
-            for(int i=0;i<visible;i++)letter(p,R(strip.x()+115+52*i,235,47,40),value(l,q?a[i]:a[count-i-1]),i==0);
-            if(count>visible)txt(p,R(strip.right()-32,229,31,46),"…",19,cream);
+        int count=int(a.size()),visible=std::min(count,8);
+        tag(p,box(598,591,91,26),ink,cream,QString(q?"队 %1":"栈 %1").arg(count),17);
+        // A suspended goods lift keeps the next removable item visible while
+        // the courier crosses the room. Stacks go up, queue items go left.
+        if(q){
+            R rails(167,170,602,154);
+            plate(p,rails,6,alpha(deep,220),brass,3);
+            tag(p,{177,180,93,31},green,teal,"队首");
+            txt(p,{298,181,330,30},"出队     ←     先进先出     ←     入队",18,cream);
+            tag(p,{665,180,93,31},brown,cream,"队尾");
+            line(p,{180,220},{756,220},warm,4);
+            double shift=acted&&last==O::Dequeue?1-ease((t-.79)/.21):0.;
+            for(int i=0;i<8;i++){
+                double x=212.+73*i;
+                if(i<visible)depot::bag(p,{x+73*shift,275},72,value(l,a[i]),i?0:1);
+                else line(p,{x-20,298},{x+20,298},mute,3,true);
+            }
+        }else{
+            R lift(551,169,157,256);
+            tag(p,{544,127,171,35},deep,cream,QString("升降货架   %1").arg(count),18);
+            depot::shelf(p,lift,8);
+            for(int i=0;i<visible;i++){
+                double y=409.-32*i;
+                bool top=i==visible-1;
+                if(top&&acted&&last==O::Push&&!reduceMotion)y-=23*(1-ease((t-.79)/.21));
+                depot::crate(p,box(629,y,127,30),value(l,a[i+count-visible]),top);
+                if(top){
+                    tag(p,box(769,y,91,34),deep,gold,"栈顶",18);
+                    glyph(p,{717,y},16,G::Prev,gold);
+                }
+            }
+            if(!count)tag(p,{574,277,110,40},deep,sky,"空栈",19);
         }
     }
     if(l.puzzle==P::Total)txt(p,box(600,555,96,45),QString::number(visual.counter),30,gold,center,true,2);
@@ -198,7 +218,8 @@ void Window::mail(QPainter&p){
         if(!s.steps&&talk.isEmpty())talk=level().topic;
         if(!talk.isEmpty()&&(!moving||!failure.isEmpty())&&(!s.steps||!usesHands(last)||!playing)){
             double w=std::clamp(QFontMetricsF(paint::font(20)).horizontalAdvance(talk)+46,137.,511.);
-            double xx=std::clamp(x*3.-w/2,134.,802.-w);
+            bool lift=rack&&l.puzzle!=P::Weave;
+            double xx=std::clamp(x*3.-w/2, lift?22.:134.,(lift?539.:802.)-w);
             speechBubble(p,{xx,353,w,57},talk,x*3,!failure.isEmpty());
         }
     }

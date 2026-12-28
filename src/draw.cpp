@@ -267,6 +267,11 @@ void glyph(QPainter &p,V pos,double size,Glyph g,C col,double width) {
     case G::Swap: path({{3,7},{20,7},{16,3}});path({{21,17},{4,17},{8,21}});break;
     case G::Point:oval(12,12,8);point({12,12},3);break;
     case G::Link:oval(5,18,3.5);oval(19,6,3.5);path({{8,15},{16,9}});break;
+    case G::Stack:
+        path({{3,3},{3,21},{21,21},{21,3}});rect(7,14,10,3);rect(7,7,10,3);break;
+    case G::Leaf:
+        oval(12,5,3);oval(5,18,3);point({19,18},3.7);
+        path({{12,8},{12,11},{5,11},{5,15}});path({{12,11},{19,11},{19,15}});break;
     case G::Ring:p.setBrush(col);oval(12,12,8);break;
     case G::Eye:{QPainterPath e;e.moveTo(1,12);e.quadTo(12,-2,23,12);e.quadTo(12,26,1,12);p.drawPath(e);point({12,12},3.3);break;}
     case G::Arrow:path({{2,12},{21,12}});path({{15,6},{21,12},{15,18}});break;

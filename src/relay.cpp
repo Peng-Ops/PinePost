@@ -94,6 +94,7 @@ Level compose(int station,int k,const Cargo& bag){
         if(k==2){
             t.graph=flooded;t.budget=weight(flooded,first.links)+1;
             t.deadline=second.table.at(4)-2;
+            l.topic="救援铁路 · 预算与时限";
             l.hint="先找能把药箱送到 E 的近道，再把其余站接入。保留四段路，总里程和送药路程分开计算。";
             for(int id:first.links)l.starter.push_back({O::Add,id});
             l.example={{O::Add,0},{O::Add,2},{O::Add,5},{O::Add,4}};
